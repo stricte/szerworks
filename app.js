@@ -155,8 +155,8 @@ function mergeTransactions(newTxs) {
         const exists = state.transactions.some(existing =>
             existing.date === tx.date &&
             existing.type === tx.type &&
-            Math.abs(existing.qty - tx.qty) < 1e-6 &&
-            Math.abs(existing.price - tx.price) < 1e-4 &&
+            Math.abs(existing.qty - tx.qty) < 1e-9 &&
+            Math.abs(existing.price - tx.price) < 1e-6 &&
             normDesc(existing.desc) === normDesc(tx.desc)
         );
         if (exists) {
@@ -723,104 +723,233 @@ function extractDateCandidate(segment) {
     return match ? parseDateFlexible(match[1]) : null;
 }
 
-function parseShareworksBlocks(cleanText) {
-    const results = [];
-    const normalized = String(cleanText).replace(/\r\n?/g, '\n');
+function extractPageTextVisualOrder(content) {
+    const rawItems = content && Array.isArray(content.items) ? content.items : [];
+    const items = rawItems.filter(item => item && typeof item.str === 'string' && item.str.length > 0);
+    if (items.length === 0) return '';
 
-    // Zbieramy kotwice zdarzeń (Release / Sale / Trade / Execution) w kolejności występowania
+    const hasTransforms = items.every(item => Array.isArray(item.transform) && item.transform.length >= 6);
+    if (!hasTransforms) {
+        return items.map(item => item.str + (item.hasEOL ? '\n' : ' ')).join('');
+    }
+
+    const positioned = items.map((item, idx) => ({
+        str: item.str,
+        x: item.transform[4],
+        y: item.transform[5],
+        w: typeof item.width === 'number' ? item.width : 0,
+        h: Math.abs(item.height || item.transform[3] || item.transform[0] || 10),
+        idx
+    }));
+
+    // Sortujemy od góry do dołu (malejące Y), a w wierszu od lewej do prawej (rosnące X)
+    positioned.sort((a, b) => (b.y - a.y) || (a.x - b.x) || (a.idx - b.idx));
+
+    const rows = [];
+    for (const item of positioned) {
+        const lastRow = rows[rows.length - 1];
+        if (lastRow) {
+            const tol = Math.max(2.5, Math.min(lastRow.avgH, item.h) * 0.45);
+            if (Math.abs(lastRow.y - item.y) <= tol) {
+                lastRow.items.push(item);
+                const n = lastRow.items.length;
+                lastRow.y = ((lastRow.y * (n - 1)) + item.y) / n;
+                lastRow.avgH = ((lastRow.avgH * (n - 1)) + item.h) / n;
+                continue;
+            }
+        }
+        rows.push({ y: item.y, avgH: item.h, items: [item] });
+    }
+
+    const lines = [];
+    for (const row of rows) {
+        row.items.sort((a, b) => (a.x - b.x) || (a.idx - b.idx));
+        let line = '';
+        let prev = null;
+        for (const item of row.items) {
+            if (!prev) {
+                line += item.str;
+            } else {
+                const prevEnd = prev.x + (prev.w > 0 ? prev.w : 0);
+                const gap = item.x - prevEnd;
+                if (gap > 10) {
+                    line += '\t' + item.str;
+                } else if (gap > 1.5 && !/\s$/.test(prev.str) && !/^\s/.test(item.str)) {
+                    line += ' ' + item.str;
+                } else {
+                    line += item.str;
+                }
+            }
+            prev = item;
+        }
+        const trimmed = line.trim();
+        if (trimmed) lines.push(trimmed);
+    }
+
+    return lines.join('\n');
+}
+
+const SHAREWORKS_FIELD_SEP = '(?:[ \\t]*:\\s*|[ \\t]{2,}|\\t)';
+const SHAREWORKS_GRANT_REGEX = /Grant Name(?:[ \t]*:\s*|[ \t]{2,}|\t)(?!(?:Release Method|Grant Date|Release Date|Delivery Method|Award Type|Plan Name)\b)([^\t\n]+?)(?:\s+(?:Release Method|Grant Date|Release Date|Delivery Method|Award Type|Plan Name)\s*:|\s{2,}|\t|(?=\n|$))/im;
+
+function parseReleaseChunk(chunk, fallbackGrant = null) {
+    const dateMatch = chunk.match(/Release Date(?:[ \t]*:\s*|[ \t]+)([^\n]+)/i);
+    if (!dateMatch) return null;
+    const date = extractDateCandidate(dateMatch[1]);
+    if (!date) return null;
+
+    const priceMatch = chunk.match(new RegExp(`Release Price${SHAREWORKS_FIELD_SEP}\\$?[ \\t]*([0-9][0-9.,]*)`, 'i'));
+    const qtyMatch = chunk.match(new RegExp(`Number of Restricted Awards Disbursed${SHAREWORKS_FIELD_SEP}([0-9][0-9.,]*)`, 'i'))
+        || chunk.match(new RegExp(`Quantity Released${SHAREWORKS_FIELD_SEP}([0-9][0-9.,]*)`, 'i'))
+        || chunk.match(new RegExp(`Number of Restricted Awards Released${SHAREWORKS_FIELD_SEP}([0-9][0-9.,]*)`, 'i'));
+
+    if (!priceMatch || !qtyMatch) return null;
+
+    const price = parseLocaleNumber(priceMatch[1], ',');
+    const qty = parseLocaleNumber(qtyMatch[1], ',');
+    if (isNaN(price) || price < 0 || isNaN(qty) || qty <= 0) return null;
+
+    const grantMatch = chunk.match(SHAREWORKS_GRANT_REGEX);
+    const desc = grantMatch ? grantMatch[1].trim() : (fallbackGrant || 'Shareworks RSU Release');
+
+    return {
+        id: generateId(),
+        date,
+        type: 'VEST',
+        qty,
+        price,
+        desc
+    };
+}
+
+function parseSaleChunk(chunk) {
+    const dateMatch = chunk.match(/(?:Sale|Trade|Execution) Date(?:[ \t]*:\s*|[ \t]+)([^\n]+)/i);
+    if (!dateMatch) return null;
+    const date = extractDateCandidate(dateMatch[1]);
+    if (!date) return null;
+
+    const priceMatch = chunk.match(new RegExp(`(?:Average Sale Price|Sale Price|Execution Price|Price per Share)${SHAREWORKS_FIELD_SEP}\\$?[ \\t]*([0-9][0-9.,]*)`, 'i'));
+    const qtyMatch = chunk.match(new RegExp(`(?:Quantity Sold|Shares Sold|Number of Shares Sold)${SHAREWORKS_FIELD_SEP}([0-9][0-9.,]*)`, 'i'));
+    if (!priceMatch || !qtyMatch) return null;
+
+    const price = parseLocaleNumber(priceMatch[1], ',');
+    const qty = parseLocaleNumber(qtyMatch[1], ',');
+    if (isNaN(price) || price < 0 || isNaN(qty) || qty <= 0) return null;
+
+    return {
+        id: generateId(),
+        date,
+        type: 'SELL',
+        qty,
+        price,
+        desc: 'Shareworks Sale'
+    };
+}
+
+function collectEventAnchors(text) {
     const anchors = [];
-    const releaseAnchorRegex = /Release Date(?:[ \t]*:\s*|[ \t]+)([^\n]+)/gi;
-    for (const m of normalized.matchAll(releaseAnchorRegex)) {
+    for (const m of text.matchAll(/Release Date(?:[ \t]*:\s*|[ \t]+)([^\n]+)/gi)) {
         anchors.push({ kind: 'VEST', index: m.index, endIndex: m.index + m[0].length, dateRaw: m[1] });
     }
-    const saleAnchorRegex = /(?:Sale|Trade|Execution) Date(?:[ \t]*:\s*|[ \t]+)([^\n]+)/gi;
-    for (const m of normalized.matchAll(saleAnchorRegex)) {
+    for (const m of text.matchAll(/(?:Sale|Trade|Execution) Date(?:[ \t]*:\s*|[ \t]+)([^\n]+)/gi)) {
         anchors.push({ kind: 'SELL', index: m.index, endIndex: m.index + m[0].length, dateRaw: m[1] });
     }
     anchors.sort((a, b) => a.index - b.index);
+    return anchors;
+}
 
+function parseHeaderlessChunk(chunk) {
+    const results = [];
+    const anchors = collectEventAnchors(chunk);
     if (anchors.length === 0) return results;
 
-    // Nagłówki sekcji w raportach Shareworks (ograniczają dopasowania, by sąsiednie bloki się nie mieszały)
-    const sectionHeaderRegex = /(?:Share Units\s*-\s*Release|Restricted Stock Units\s*-\s*Release|Sale\s*\([A-Z0-9.]+\)|Trade Confirmation)/gi;
-    const sectionHeaders = [...normalized.matchAll(sectionHeaderRegex)].map(m => m.index);
+    if (anchors.length === 1) {
+        const parsed = anchors[0].kind === 'VEST'
+            ? parseReleaseChunk(chunk)
+            : parseSaleChunk(chunk);
+        if (parsed) results.push(parsed);
+        return results;
+    }
 
-    const FIELD_SEP = '(?:[ \\t]*:\\s*|[ \\t]{2,}|\\t)';
-    const grantRegex = /Grant Name(?:[ \t]*:\s*|[ \t]{2,}|\t)([^\t\n]+?)(?:\s+(?:Release Method|Grant Date|Release Date|Award Type|Plan Name)\s*:|\s{2,}|(?=\n|$))/im;
+    // Sprawdzamy, czy pola (np. Release Price / Sale Price) występują PRZED kotwicą daty (układ tabel Shareworks)
+    const priceBeforeFirst = new RegExp(`(?:Release Price|Average Sale Price|Sale Price|Execution Price|Price per Share)${SHAREWORKS_FIELD_SEP}`, 'i')
+        .test(chunk.slice(0, anchors[0].index));
+
+    if (priceBeforeFirst) {
+        for (let i = 0; i < anchors.length; i++) {
+            const start = i === 0 ? 0 : anchors[i - 1].endIndex;
+            const end = anchors[i].endIndex;
+            const subChunk = chunk.slice(start, end);
+            const parsed = anchors[i].kind === 'VEST'
+                ? parseReleaseChunk(subChunk)
+                : parseSaleChunk(subChunk);
+            if (parsed) results.push(parsed);
+        }
+        return results;
+    }
+
+    // Układ z polami PO dacie (np. Release Date -> Release Price -> Disbursed)
     const claimedGrantOffsets = new Set();
-
     for (let i = 0; i < anchors.length; i++) {
         const anchor = anchors[i];
-        const nextAnchorIdx = i + 1 < anchors.length ? anchors[i + 1].index : normalized.length;
-        const nextHeaderIdx = sectionHeaders.find(idx => idx > anchor.endIndex);
-        const forwardEnd = nextHeaderIdx !== undefined ? Math.min(nextAnchorIdx, nextHeaderIdx) : nextAnchorIdx;
-
-        const prevAnchorEnd = i > 0 ? anchors[i - 1].endIndex : 0;
-        let prevHeaderIdx = 0;
-        for (const hIdx of sectionHeaders) {
-            if (hIdx <= anchor.index) prevHeaderIdx = hIdx;
-            else break;
-        }
-        const backwardStart = Math.max(prevAnchorEnd, prevHeaderIdx);
-
-        const beforeSlice = normalized.slice(backwardStart, anchor.index);
-        const afterSlice = normalized.slice(anchor.index, forwardEnd);
-        const date = extractDateCandidate(anchor.dateRaw);
+        const prevEnd = i > 0 ? anchors[i - 1].endIndex : 0;
+        const nextStart = i + 1 < anchors.length ? anchors[i + 1].index : chunk.length;
+        const beforeSlice = chunk.slice(prevEnd, anchor.index);
+        const afterSlice = chunk.slice(anchor.index, nextStart);
 
         if (anchor.kind === 'VEST') {
-            const priceMatch = afterSlice.match(new RegExp(`Release Price${FIELD_SEP}\\$?[ \\t]*([0-9][0-9., ]*)`, 'i'));
-            const qtyMatch = afterSlice.match(new RegExp(`Number of Restricted Awards Disbursed${FIELD_SEP}([0-9][0-9., ]*)`, 'i'))
-                || afterSlice.match(new RegExp(`Quantity Released${FIELD_SEP}([0-9][0-9., ]*)`, 'i'))
-                || afterSlice.match(new RegExp(`Number of Restricted Awards Released${FIELD_SEP}([0-9][0-9., ]*)`, 'i'));
-
-            const grantsBefore = [...beforeSlice.matchAll(new RegExp(grantRegex.source, 'gim'))]
-                .map(m => ({ absIdx: backwardStart + m.index, text: m[1].trim() }))
+            const grantsBefore = [...beforeSlice.matchAll(new RegExp(SHAREWORKS_GRANT_REGEX.source, 'gim'))]
+                .map(m => ({ absIdx: prevEnd + m.index, text: m[1].trim() }))
                 .filter(g => !claimedGrantOffsets.has(g.absIdx));
 
             let chosenGrant = grantsBefore.length ? grantsBefore[grantsBefore.length - 1] : null;
             if (!chosenGrant) {
-                const grantsAfter = [...afterSlice.matchAll(new RegExp(grantRegex.source, 'gim'))]
+                const grantsAfter = [...afterSlice.matchAll(new RegExp(SHAREWORKS_GRANT_REGEX.source, 'gim'))]
                     .map(m => ({ absIdx: anchor.index + m.index, text: m[1].trim() }))
                     .filter(g => !claimedGrantOffsets.has(g.absIdx));
                 chosenGrant = grantsAfter.length ? grantsAfter[0] : null;
             }
 
-            if (date && priceMatch && qtyMatch) {
-                const price = parseLocaleNumber(priceMatch[1], ',');
-                const qty = parseLocaleNumber(qtyMatch[1], ',');
-                const desc = chosenGrant ? chosenGrant.text : 'Shareworks RSU Release';
-
-                if (!isNaN(price) && price >= 0 && !isNaN(qty) && qty > 0) {
-                    if (chosenGrant) claimedGrantOffsets.add(chosenGrant.absIdx);
-                    results.push({
-                        id: generateId(),
-                        date,
-                        type: 'VEST',
-                        qty,
-                        price,
-                        desc
-                    });
-                }
+            const parsed = parseReleaseChunk(afterSlice, chosenGrant ? chosenGrant.text : null);
+            if (parsed) {
+                if (chosenGrant) claimedGrantOffsets.add(chosenGrant.absIdx);
+                results.push(parsed);
             }
         } else {
-            const priceMatch = afterSlice.match(new RegExp(`(?:Sale Price|Execution Price|Price per Share)${FIELD_SEP}\\$?[ \\t]*([0-9][0-9., ]*)`, 'i'));
-            const qtyMatch = afterSlice.match(new RegExp(`(?:Quantity Sold|Shares Sold|Number of Shares Sold)${FIELD_SEP}([0-9][0-9., ]*)`, 'i'));
+            const parsed = parseSaleChunk(afterSlice);
+            if (parsed) results.push(parsed);
+        }
+    }
 
-            if (date && priceMatch && qtyMatch) {
-                const price = parseLocaleNumber(priceMatch[1], ',');
-                const qty = parseLocaleNumber(qtyMatch[1], ',');
+    return results;
+}
 
-                if (!isNaN(price) && price >= 0 && !isNaN(qty) && qty > 0) {
-                    results.push({
-                        id: generateId(),
-                        date,
-                        type: 'SELL',
-                        qty,
-                        price,
-                        desc: 'Shareworks Sale'
-                    });
-                }
-            }
+function parseShareworksBlocks(cleanText) {
+    const results = [];
+    const normalized = String(cleanText).replace(/\r\n?/g, '\n');
+
+    const sectionHeaderRegex = /^[ \t]*(?:Share Units\s*-\s*Release|Restricted Stock Units\s*-\s*Release|RSU\s*-\s*Release|Sale\s*\([A-Z0-9._-]+\)|Stock Sale\b|Trade Confirmation)/gim;
+    const hasSectionHeaders = sectionHeaderRegex.test(normalized);
+
+    if (!hasSectionHeaders) {
+        return parseHeaderlessChunk(normalized);
+    }
+
+    const sectionSplitter = /(?=^[ \t]*(?:Share Units\s*-\s*Release|Restricted Stock Units\s*-\s*Release|RSU\s*-\s*Release|Sale\s*\([A-Z0-9._-]+\)|Stock Sale\b|Trade Confirmation))/gim;
+    const sections = normalized.split(sectionSplitter).filter(s => s.trim().length > 0);
+
+    for (const section of sections) {
+        const anchors = collectEventAnchors(section);
+        if (anchors.length === 0) continue;
+
+        if (anchors.length === 1) {
+            const isSaleSection = /^[ \t]*(?:Sale\s*\(|Stock Sale\b|Trade Confirmation)/i.test(section);
+            const parsed = isSaleSection
+                ? (parseSaleChunk(section) || parseReleaseChunk(section))
+                : (parseReleaseChunk(section) || parseSaleChunk(section));
+            if (parsed) results.push(parsed);
+        } else {
+            results.push(...parseHeaderlessChunk(section));
         }
     }
 
@@ -948,11 +1077,7 @@ async function handlePdfFiles(fileList) {
             for (let i = 1; i <= pdf.numPages; i++) {
                 const page = await pdf.getPage(i);
                 const content = await page.getTextContent();
-                const pageText = content.items
-                    .filter(item => typeof item.str === 'string')
-                    .map(item => item.str + (item.hasEOL ? '\n' : ' '))
-                    .join('');
-                fullText += pageText + '\n';
+                fullText += extractPageTextVisualOrder(content) + '\n';
             }
 
             const parsedFromFile = parseShareworksText(fullText);
