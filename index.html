@@ -322,6 +322,114 @@
             </div>
         </section>
 
+        <!-- Planer sprzedaży w okienku (FIFO) -->
+        <section id="section-sale-planner" class="surface-card overflow-hidden" aria-label="Planer sprzedaży w okienku (FIFO)">
+            <div class="px-5 py-4 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div>
+                    <h2 class="text-base font-bold text-slate-900">Planer sprzedaży w okienku (FIFO)</h2>
+                    <p id="sim-subtitle" class="text-xs text-slate-500 mt-0.5">Symulator FIFO — sprawdź ile akcji opłaca się sprzedać przy aktualnej cenie</p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <div class="segmented-control" role="group" aria-label="Strategia sprzedaży FIFO">
+                        <button type="button" class="seg-btn is-active" data-sim-preset="0">Maks. zysk</button>
+                        <button type="button" class="seg-btn" data-sim-preset="15">≥ +15%</button>
+                        <button type="button" class="seg-btn" data-sim-preset="30">≥ +30%</button>
+                        <button type="button" class="seg-btn" data-sim-preset="50">≥ +50%</button>
+                    </div>
+                    <div class="sim-threshold-wrap">
+                        <label for="sim-threshold-input" class="text-xs font-medium text-slate-500 whitespace-nowrap">Min. zysk:</label>
+                        <input type="number" id="sim-threshold-input" min="0" max="1000" step="5" value="0" class="sim-mini-input" aria-label="Minimalny próg zysku w procentach">
+                        <span class="text-xs font-semibold text-slate-500">%</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="planner-grid">
+                <div class="planner-col">
+                    <div id="sim-callout" class="sim-callout"></div>
+
+                    <div class="sim-control-box">
+                        <div class="flex items-center justify-between gap-2">
+                            <label for="sim-qty-slider" class="text-xs font-semibold text-slate-700">Ilość do sprzedaży (FIFO)</label>
+                            <span id="sim-lots-badge" class="text-xs text-slate-500 tabular-nums">0 lotów</span>
+                        </div>
+                        <input type="range" id="sim-qty-slider" min="0" max="0" step="any" value="0" class="sim-slider">
+                        <div class="sim-qty-row">
+                            <div class="sim-qty-input-group">
+                                <input type="number" id="sim-qty-input" min="0" step="any" value="0" class="sim-qty-input" aria-label="Liczba akcji do sprzedaży">
+                                <span class="text-xs font-medium text-slate-500">szt.</span>
+                            </div>
+                            <div class="sim-quick-pills">
+                                <button type="button" class="sim-pill-btn" data-sim-share-pct="0">0</button>
+                                <button type="button" class="sim-pill-btn" data-sim-share-pct="25">25%</button>
+                                <button type="button" class="sim-pill-btn" data-sim-share-pct="50">50%</button>
+                                <button type="button" class="sim-pill-btn" data-sim-share-pct="100">100%</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="sim-metrics-grid">
+                        <div class="sim-metric-tile">
+                            <div class="sim-metric-label">Zysk vs FMV</div>
+                            <div id="sim-gain-usd" class="sim-metric-val text-slate-900">$0.00</div>
+                            <div id="sim-gain-meta" class="sim-metric-sub">0.00%</div>
+                        </div>
+                        <div class="sim-metric-tile">
+                            <div class="sim-metric-label">Na rękę po 19%</div>
+                            <div id="sim-net-usd" class="sim-metric-val text-slate-900">$0.00</div>
+                            <div id="sim-net-pln" class="sim-metric-sub">0,00 zł</div>
+                        </div>
+                        <div class="sim-metric-tile">
+                            <div class="sim-metric-label">Przychód brutto</div>
+                            <div id="sim-proceeds-usd" class="sim-metric-val text-slate-900">$0.00</div>
+                            <div id="sim-proceeds-meta" class="sim-metric-sub">Koszt FMV: $0.00</div>
+                        </div>
+                        <div class="sim-metric-tile">
+                            <div class="sim-metric-label">Podatek 19% (PL)</div>
+                            <div id="sim-tax-usd" class="sim-metric-val text-slate-900">$0.00</div>
+                            <div id="sim-tax-pln" class="sim-metric-sub">0,00 zł</div>
+                        </div>
+                    </div>
+
+                    <p id="sim-remaining-summary" class="text-xs text-slate-500 tabular-nums"></p>
+                </div>
+
+                <div class="planner-col">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h3 class="text-xs font-semibold text-slate-800">Krzywa skumulowanego zysku FIFO (USD)</h3>
+                            <p class="text-[11px] text-slate-500">Kliknij punkt na wykresie, aby wybrać ilość akcji</p>
+                        </div>
+                        <div class="sim-legend">
+                            <span><span class="sim-legend-dot bg-emerald-500"></span>Zysk rośnie</span>
+                            <span><span class="sim-legend-dot bg-rose-500"></span>Zysk spada</span>
+                            <span><span class="sim-legend-dot bg-slate-900"></span>Wybrana ilość</span>
+                        </div>
+                    </div>
+
+                    <div class="sim-chart-wrap">
+                        <canvas id="sim-curve-chart"></canvas>
+                    </div>
+
+                    <div class="sim-matrix-wrap">
+                        <table class="sim-matrix">
+                            <thead>
+                                <tr>
+                                    <th>Próg (FIFO)</th>
+                                    <th class="text-right">Do sprzedaży</th>
+                                    <th class="text-right">Loty</th>
+                                    <th class="text-right">Zysk vs FMV</th>
+                                    <th class="text-right">Śr. zysk</th>
+                                    <th class="text-right">Na rękę (PLN)</th>
+                                </tr>
+                            </thead>
+                            <tbody id="table-sim-thresholds"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </section>
+
         <!-- Tabela 1: Otwarte loty -->
         <section class="surface-card overflow-hidden">
             <div class="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">

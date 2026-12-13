@@ -11,10 +11,15 @@ if (typeof window !== 'undefined' && window.pdfjsLib) {
 const STORAGE_KEY = 'rsu_shareworks_analyzer_v1';
 let chartInstance = null;
 let currentLotsForChart = [];
+let simCurveChartInstance = null;
+let currentSimCurvePoints = [];
 let chartGroupMode = 'lots';
 let openLotsFilter = 'all';
 let txTypeFilter = 'all';
 let txSearchQuery = '';
+let simMode = 'optimal';
+let simThresholdPct = 0;
+let simManualQty = 0;
 let idCounter = 0;
 
 const SAMPLE_TRANSACTIONS = [
@@ -307,6 +312,235 @@ function calculateFIFO() {
 }
 
 // ==========================================
+// PLANER SPRZEDAŻY W OKIENKU (FIFO)
+// ==========================================
+function simulateFifoSale(openLots, qtyToSell, currentPrice, usdPlnRate = 0) {
+    const lots = Array.isArray(openLots) ? openLots : [];
+    const price = Number.isFinite(currentPrice) ? Math.max(0, currentPrice) : 0;
+    const rate = Number.isFinite(usdPlnRate) ? Math.max(0, usdPlnRate) : 0;
+
+    let totalSharesHeld = 0;
+    for (const lot of lots) {
+        totalSharesHeld += Math.max(0, Number(lot.remainingQty) || 0);
+    }
+
+    const rawQty = Number.isFinite(qtyToSell) ? Math.max(0, qtyToSell) : 0;
+    const soldQty = Math.min(rawQty, totalSharesHeld);
+    let remainingToSell = soldQty;
+
+    let proceeds = 0;
+    let costBasis = 0;
+    let fullLotsCount = 0;
+    let partialLot = null;
+    let losingLotsCount = 0;
+    let losingLotsLossUsd = 0;
+    let remainingShares = 0;
+    let remainingLotsCount = 0;
+    let remainingValueUsd = 0;
+    let remainingCostBasis = 0;
+    const consumedLots = [];
+    const soldByLotId = {};
+
+    for (const lot of lots) {
+        const lotQty = Math.max(0, Number(lot.remainingQty) || 0);
+        if (lotQty <= 1e-9) continue;
+        const fmv = Math.max(0, Number(lot.fmv) || 0);
+        const take = remainingToSell > 1e-9 ? Math.min(lotQty, remainingToSell) : 0;
+        const left = Math.max(0, lotQty - take);
+
+        if (take > 1e-9) {
+            const isPartial = take < lotQty - 1e-7;
+            const lotProceeds = take * price;
+            const lotCost = take * fmv;
+            const lotGainUsd = lotProceeds - lotCost;
+            const lotGainPct = lotCost > 0 ? (lotGainUsd / lotCost) * 100 : 0;
+            const isProfit = lotGainUsd >= -1e-6;
+
+            proceeds += lotProceeds;
+            costBasis += lotCost;
+            remainingToSell -= take;
+
+            const entry = {
+                id: lot.id,
+                date: lot.date,
+                desc: lot.desc || 'RSU Release',
+                qty: take,
+                lotQty,
+                fmv,
+                isPartial,
+                proceeds: lotProceeds,
+                costBasis: lotCost,
+                gainUsd: lotGainUsd,
+                gainPct: lotGainPct,
+                isProfit
+            };
+            consumedLots.push(entry);
+            if (lot.id !== undefined && lot.id !== null) {
+                soldByLotId[lot.id] = {
+                    qty: take,
+                    isPartial,
+                    gainUsd: lotGainUsd,
+                    gainPct: lotGainPct,
+                    isProfit
+                };
+            }
+            if (isPartial) {
+                partialLot = entry;
+            } else {
+                fullLotsCount++;
+            }
+            if (!isProfit) {
+                losingLotsCount++;
+                losingLotsLossUsd += Math.abs(lotGainUsd);
+            }
+        }
+
+        if (left > 1e-6) {
+            remainingShares += left;
+            remainingLotsCount++;
+            remainingValueUsd += left * price;
+            remainingCostBasis += left * fmv;
+        }
+    }
+
+    let trailingLossQty = 0;
+    let trailingLossUsd = 0;
+    for (let i = consumedLots.length - 1; i >= 0; i--) {
+        if (!consumedLots[i].isProfit) {
+            trailingLossQty += consumedLots[i].qty;
+            trailingLossUsd += Math.abs(consumedLots[i].gainUsd);
+        } else {
+            break;
+        }
+    }
+
+    const gainUsd = proceeds - costBasis;
+    const gainPct = costBasis > 0 ? (gainUsd / costBasis) * 100 : 0;
+    const avgFmv = soldQty > 1e-9 ? costBasis / soldQty : 0;
+    const taxUsd = proceeds * 0.19;
+    const taxPln = taxUsd * rate;
+    const netProceedsUsd = proceeds - taxUsd;
+    const netProceedsPln = netProceedsUsd * rate;
+
+    return {
+        totalSharesHeld,
+        soldQty,
+        proceeds,
+        costBasis,
+        gainUsd,
+        gainPct,
+        avgFmv,
+        taxUsd,
+        taxPln,
+        netProceedsUsd,
+        netProceedsPln,
+        consumedLots,
+        soldByLotId,
+        fullLotsCount,
+        partialLot,
+        losingLotsCount,
+        losingLotsLossUsd,
+        trailingLossQty,
+        trailingLossUsd,
+        remainingShares,
+        remainingLotsCount,
+        remainingValueUsd,
+        remainingGainUsd: remainingValueUsd - remainingCostBasis,
+        firstDate: consumedLots.length ? consumedLots[0].date : null,
+        lastDate: consumedLots.length ? consumedLots[consumedLots.length - 1].date : null
+    };
+}
+
+function findOptimalFifoSale(openLots, currentPrice, minGainPct = 0, usdPlnRate = 0) {
+    const lots = Array.isArray(openLots) ? openLots : [];
+    const price = Number.isFinite(currentPrice) ? Math.max(0, currentPrice) : 0;
+    const thresholdPct = Math.max(0, Number(minGainPct) || 0);
+    const t = thresholdPct / 100;
+
+    let cumQty = 0;
+    let cumProceeds = 0;
+    let cumCost = 0;
+    let bestQty = 0;
+    let bestSurplus = 0;
+
+    for (const lot of lots) {
+        const lotQty = Math.max(0, Number(lot.remainingQty) || 0);
+        if (lotQty <= 1e-9) continue;
+        const fmv = Math.max(0, Number(lot.fmv) || 0);
+        cumQty += lotQty;
+        cumProceeds += lotQty * price;
+        cumCost += lotQty * fmv;
+
+        const surplus = cumProceeds - (1 + t) * cumCost;
+        if (surplus > bestSurplus + 1e-9 || (Math.abs(surplus - bestSurplus) <= 1e-9 && surplus >= -1e-9 && cumQty > bestQty)) {
+            bestSurplus = surplus;
+            bestQty = cumQty;
+        }
+    }
+
+    return {
+        thresholdPct,
+        ...simulateFifoSale(lots, bestQty, price, usdPlnRate)
+    };
+}
+
+function buildFifoCurvePoints(openLots, currentPrice, usdPlnRate = 0) {
+    const lots = Array.isArray(openLots) ? openLots : [];
+    const price = Number.isFinite(currentPrice) ? Math.max(0, currentPrice) : 0;
+    const rate = Number.isFinite(usdPlnRate) ? Math.max(0, usdPlnRate) : 0;
+
+    const points = [{
+        x: 0,
+        y: 0,
+        lotCount: 0,
+        date: null,
+        desc: null,
+        avgFmv: 0,
+        gainPct: 0,
+        lastLotGainPct: 0,
+        netProceedsUsd: 0,
+        netProceedsPln: 0
+    }];
+
+    let cumQty = 0;
+    let cumProceeds = 0;
+    let cumCost = 0;
+    let lotCount = 0;
+
+    for (const lot of lots) {
+        const lotQty = Math.max(0, Number(lot.remainingQty) || 0);
+        if (lotQty <= 1e-9) continue;
+        const fmv = Math.max(0, Number(lot.fmv) || 0);
+        cumQty += lotQty;
+        cumProceeds += lotQty * price;
+        cumCost += lotQty * fmv;
+        lotCount += 1;
+
+        const gainUsd = cumProceeds - cumCost;
+        const avgFmv = cumQty > 0 ? cumCost / cumQty : 0;
+        const gainPct = cumCost > 0 ? (gainUsd / cumCost) * 100 : 0;
+        const lastLotGainPct = fmv > 0 ? ((price - fmv) / fmv) * 100 : 0;
+        const netProceedsUsd = cumProceeds * 0.81;
+        const netProceedsPln = netProceedsUsd * rate;
+
+        points.push({
+            x: Number(cumQty.toFixed(6)),
+            y: Number(gainUsd.toFixed(2)),
+            lotCount,
+            date: lot.date || null,
+            desc: lot.desc || 'RSU Release',
+            avgFmv,
+            gainPct,
+            lastLotGainPct,
+            netProceedsUsd,
+            netProceedsPln
+        });
+    }
+
+    return points;
+}
+
+// ==========================================
 // RENDEROWANIE INTERFEJSU
 // ==========================================
 function render() {
@@ -418,6 +652,19 @@ function render() {
     document.getElementById('kpi-tax-usd').textContent = formatUSD(totalTaxUsd);
     document.getElementById('kpi-tax-pln').textContent = formatPLN(totalTaxPln);
 
+    // 2b. Obliczenia Planera sprzedaży w okienku (FIFO)
+    const peakSale = findOptimalFifoSale(enrichedOpenLots, currentPrice, 0, usdPlnRate);
+    let simQty = 0;
+    if (enrichedOpenLots.length > 0) {
+        if (simMode === 'optimal') {
+            simQty = findOptimalFifoSale(enrichedOpenLots, currentPrice, simThresholdPct, usdPlnRate).soldQty;
+        } else {
+            simQty = Math.max(0, Math.min(simManualQty, totalSharesHeld));
+            simManualQty = simQty;
+        }
+    }
+    const simResult = simulateFifoSale(enrichedOpenLots, simQty, currentPrice, usdPlnRate);
+
     // 3. Tabela 1: Otwarte loty
     const filterAllBtn = document.getElementById('filter-lots-all');
     const filterProfitBtn = document.getElementById('filter-lots-profit');
@@ -441,9 +688,17 @@ function render() {
         openLotsBody.innerHTML = `<tr><td colspan="9" class="px-5 py-8 text-center text-slate-500">Brak lotów spełniających wybrany filtr.</td></tr>`;
         openLotsFoot.innerHTML = '';
     } else {
-        openLotsBody.innerHTML = displayedLots.map(lot => `
-            <tr class="transition">
-                <td class="font-medium text-slate-900 whitespace-nowrap tabular-nums">${lot.date}</td>
+        openLotsBody.innerHTML = displayedLots.map(lot => {
+            const simInfo = lot.id !== undefined && lot.id !== null ? simResult.soldByLotId[lot.id] : null;
+            const simRowClass = simInfo ? (simInfo.isPartial ? 'row-sim-partial' : 'row-sim-full') : '';
+            const simTagHtml = simInfo
+                ? (simInfo.isPartial
+                    ? `<span class="sim-lot-tag sim-lot-tag--partial" title="Planer FIFO zakłada sprzedaż ${escapeHtml(formatQty(simInfo.qty))} szt. z tego lotu">FIFO: ${escapeHtml(formatQtyCompact(simInfo.qty))}</span>`
+                    : `<span class="sim-lot-tag" title="Cały lot ujęty w bieżącej symulacji sprzedaży FIFO">FIFO</span>`)
+                : '';
+            return `
+            <tr class="transition ${simRowClass}">
+                <td class="font-medium text-slate-900 whitespace-nowrap tabular-nums">${lot.date}${simTagHtml}</td>
                 <td class="cell-desc text-slate-600" title="${escapeHtml(lot.desc)}">${escapeHtml(lot.desc)}</td>
                 <td class="cell-num text-slate-500">${renderQtyHtml(lot.initialQty)}</td>
                 <td class="cell-num font-semibold text-slate-900">${renderQtyHtml(lot.remainingQty)}</td>
@@ -461,7 +716,8 @@ function render() {
                     </span>
                 </td>
             </tr>
-        `).join('');
+        `;
+        }).join('');
 
         let footInitial = 0, footRemaining = 0, footCurrentVal = 0, footCostBasis = 0;
         for (const lot of displayedLots) {
@@ -607,6 +863,7 @@ function render() {
         }
     }
     renderChart(enrichedOpenLots, currentPrice);
+    renderSalePlanner(enrichedOpenLots, currentPrice, usdPlnRate, peakSale, simResult);
 }
 
 function buildChartSeries(openLots, mode = 'lots') {
@@ -772,6 +1029,325 @@ function renderChart(openLots, currentPrice) {
                         maxRotation: 0,
                         minRotation: 0,
                         callback: xTickCallback
+                    }
+                }
+            }
+        }
+    });
+}
+
+function renderSalePlanner(openLots, currentPrice, usdPlnRate, peakSale, simResult) {
+    const section = document.getElementById('section-sale-planner');
+    if (!section) return;
+
+    const totalSharesHeld = simResult.totalSharesHeld;
+    const subtitleEl = document.getElementById('sim-subtitle');
+    if (subtitleEl) {
+        subtitleEl.textContent = openLots.length === 0
+            ? 'Wgraj PDF lub dodaj vesting, aby zasymulować sprzedaż podczas okienka'
+            : `Symulacja dla ceny ${formatUSD(currentPrice)} i kursu ${formatNumberPL(usdPlnRate, 2, 2)} zł/USD (bez modyfikacji portfela)`;
+    }
+
+    document.querySelectorAll('[data-sim-preset]').forEach(btn => {
+        const presetVal = Number(btn.dataset.simPreset);
+        const active = simMode === 'optimal' && Math.abs(simThresholdPct - presetVal) < 1e-9;
+        btn.classList.toggle('is-active', active);
+    });
+
+    const thresholdInput = document.getElementById('sim-threshold-input');
+    if (thresholdInput && document.activeElement !== thresholdInput) {
+        thresholdInput.value = Number(simThresholdPct.toFixed(2));
+    }
+
+    const slider = document.getElementById('sim-qty-slider');
+    const qtyInput = document.getElementById('sim-qty-input');
+    if (slider) {
+        slider.max = totalSharesHeld > 0 ? String(totalSharesHeld) : '0';
+        slider.disabled = totalSharesHeld <= 1e-9;
+        slider.value = String(simResult.soldQty);
+    }
+    if (qtyInput) {
+        qtyInput.max = totalSharesHeld > 0 ? String(totalSharesHeld) : '0';
+        qtyInput.disabled = totalSharesHeld <= 1e-9;
+        if (document.activeElement !== qtyInput) {
+            qtyInput.value = totalSharesHeld > 0 ? String(Number(simResult.soldQty.toFixed(6))) : '0';
+        }
+    }
+
+    const sharePct = totalSharesHeld > 0 ? Math.round((simResult.soldQty / totalSharesHeld) * 100) : 0;
+    const lotsBadgeEl = document.getElementById('sim-lots-badge');
+    if (lotsBadgeEl) {
+        if (simResult.consumedLots.length === 0) {
+            lotsBadgeEl.textContent = '0 lotów · 0% portfela';
+        } else if (simResult.partialLot) {
+            if (simResult.fullLotsCount > 0) {
+                lotsBadgeEl.textContent = `${simResult.fullLotsCount} ${pluralizePL(simResult.fullLotsCount, 'pełny', 'pełne', 'pełnych')} + część ${simResult.fullLotsCount + 1}. · ${sharePct}% portfela`;
+            } else {
+                lotsBadgeEl.textContent = `część 1. lotu · ${sharePct}% portfela`;
+            }
+        } else {
+            lotsBadgeEl.textContent = `${simResult.fullLotsCount} ${pluralizePL(simResult.fullLotsCount, 'pełny lot', 'pełne loty', 'pełnych lotów')} · ${sharePct}% portfela`;
+        }
+    }
+
+    const calloutEl = document.getElementById('sim-callout');
+    if (calloutEl) {
+        if (openLots.length === 0) {
+            calloutEl.className = 'sim-callout';
+            calloutEl.innerHTML = 'Brak otwartych lotów do analizy. Dodaj transakcje powyżej, aby zobaczyć optymalną sprzedaż FIFO.';
+        } else if (simResult.trailingLossQty > 1e-6) {
+            const jumpBtn = Math.abs(peakSale.soldQty - simResult.soldQty) > 1e-6
+                ? `<div><button type="button" data-sim-jump-qty="${peakSale.soldQty}" class="sim-inline-btn">Ustaw maks. zysk → ${escapeHtml(formatQtyCompact(peakSale.soldQty))} szt.</button></div>`
+                : '';
+            calloutEl.className = 'sim-callout sim-callout--warn';
+            calloutEl.innerHTML = `<strong>Uwaga na końcowe loty pod wodą:</strong> ostatnie ${renderQtyHtml(simResult.trailingLossQty, ' szt.')} w tej symulacji przynosi stratę <strong>-${escapeHtml(formatUSD(simResult.trailingLossUsd))}</strong> względem FMV i obniża łączny zysk.${jumpBtn}`;
+        } else if (simResult.soldQty <= 1e-9 && peakSale.soldQty > 1e-6) {
+            calloutEl.className = 'sim-callout';
+            calloutEl.innerHTML = `Żaden prefiks FIFO nie osiąga progu <strong>+${escapeHtml(formatNumberPL(simThresholdPct, 2, 0))}%</strong> przy cenie ${escapeHtml(formatUSD(currentPrice))}. Maksymalny zysk daje sprzedaż ${renderQtyHtml(peakSale.soldQty, ' szt.')} (${escapeHtml(formatPct(peakSale.gainPct))}).<div><button type="button" data-sim-preset-jump="0" class="sim-inline-btn">Pokaż maks. zysk → ${escapeHtml(formatQtyCompact(peakSale.soldQty))} szt.</button></div>`;
+        } else if (simResult.soldQty <= 1e-9) {
+            calloutEl.className = 'sim-callout';
+            calloutEl.innerHTML = `Wszystkie otwarte loty są obecnie poniżej ceny vestingu (FMV) dla ${escapeHtml(formatUSD(currentPrice))}. Sprzedaż w tej chwili zrealizuje stratę względem FMV.`;
+        } else if (simResult.losingLotsCount > 0) {
+            const thresholdNote = simMode === 'optimal' && simThresholdPct > 0
+                ? ` dla progu ≥ +${escapeHtml(formatNumberPL(simThresholdPct, 2, 0))}%`
+                : '';
+            calloutEl.className = 'sim-callout sim-callout--info';
+            calloutEl.innerHTML = `<strong>Przejście przez słabsze partie${thresholdNote}:</strong> sprzedaż ${renderQtyHtml(simResult.soldQty, ' szt.')} przechodzi przez ${simResult.losingLotsCount} ${pluralizePL(simResult.losingLotsCount, 'stratny lot', 'stratne loty', 'stratnych lotów')} (-${escapeHtml(formatUSD(simResult.losingLotsLossUsd))}), aby odblokować wyższy łączny zysk <strong>${escapeHtml(formatSignedUSD(simResult.gainUsd))}</strong> (${escapeHtml(formatPct(simResult.gainPct))}).`;
+        } else {
+            const stratLabel = simMode === 'optimal'
+                ? (simThresholdPct > 0
+                    ? `Próg ≥ +${escapeHtml(formatNumberPL(simThresholdPct, 2, 0))}%:`
+                    : 'Maksymalny zysk FIFO:')
+                : 'Wybrana sprzedaż FIFO:';
+            const rangeText = simResult.firstDate === simResult.lastDate
+                ? simResult.firstDate
+                : `${simResult.firstDate} – ${simResult.lastDate}`;
+            calloutEl.className = 'sim-callout sim-callout--profit';
+            calloutEl.innerHTML = `<strong>${stratLabel}</strong> sprzedaj <strong>${renderQtyHtml(simResult.soldQty, ' szt.')}</strong> (${escapeHtml(rangeText)}), aby zrealizować <strong>${escapeHtml(formatSignedUSD(simResult.gainUsd))}</strong> (${escapeHtml(formatPct(simResult.gainPct))}) zysku i uzyskać ok. <strong>${escapeHtml(formatPLN(simResult.netProceedsPln))}</strong> na rękę po 19%.`;
+        }
+    }
+
+    const gainUsdEl = document.getElementById('sim-gain-usd');
+    const gainMetaEl = document.getElementById('sim-gain-meta');
+    const netUsdEl = document.getElementById('sim-net-usd');
+    const netPlnEl = document.getElementById('sim-net-pln');
+    const proceedsUsdEl = document.getElementById('sim-proceeds-usd');
+    const proceedsMetaEl = document.getElementById('sim-proceeds-meta');
+    const taxUsdEl = document.getElementById('sim-tax-usd');
+    const taxPlnEl = document.getElementById('sim-tax-pln');
+    const remainingEl = document.getElementById('sim-remaining-summary');
+
+    if (gainUsdEl) {
+        const gainPos = normalizeZero(simResult.gainUsd) >= 0;
+        gainUsdEl.textContent = formatSignedUSD(simResult.gainUsd);
+        gainUsdEl.className = `sim-metric-val ${simResult.soldQty > 1e-9 ? (gainPos ? 'text-emerald-600' : 'text-rose-600') : 'text-slate-900'}`;
+    }
+    if (gainMetaEl) {
+        gainMetaEl.textContent = simResult.soldQty > 1e-9
+            ? `${formatPct(simResult.gainPct)} · śr. FMV ${formatUSD(simResult.avgFmv)}`
+            : '0.00% vs FMV';
+    }
+    if (netUsdEl) netUsdEl.textContent = formatUSD(simResult.netProceedsUsd);
+    if (netPlnEl) netPlnEl.textContent = formatPLN(simResult.netProceedsPln);
+    if (proceedsUsdEl) proceedsUsdEl.textContent = formatUSD(simResult.proceeds);
+    if (proceedsMetaEl) proceedsMetaEl.textContent = `Koszt FMV: ${formatUSD(simResult.costBasis)}`;
+    if (taxUsdEl) taxUsdEl.textContent = formatUSD(simResult.taxUsd);
+    if (taxPlnEl) taxPlnEl.textContent = formatPLN(simResult.taxPln);
+
+    if (remainingEl) {
+        if (openLots.length === 0) {
+            remainingEl.textContent = '';
+        } else if (simResult.remainingShares <= 1e-6) {
+            remainingEl.textContent = 'Po sprzedaży: 0 akcji w portfelu.';
+        } else {
+            remainingEl.innerHTML = `Po sprzedaży zostanie w portfelu: <strong>${renderQtyHtml(simResult.remainingShares, ' szt.')}</strong> (${simResult.remainingLotsCount} ${pluralizePL(simResult.remainingLotsCount, 'lot', 'loty', 'lotów')}) o wartości ${escapeHtml(formatUSD(simResult.remainingValueUsd))} (${escapeHtml(formatSignedUSD(simResult.remainingGainUsd))} vs FMV).`;
+        }
+    }
+
+    const tbody = document.getElementById('table-sim-thresholds');
+    if (tbody) {
+        const thresholds = [0, 15, 30, 50];
+        if (simMode === 'optimal' && !thresholds.some(t => Math.abs(t - simThresholdPct) < 1e-9)) {
+            thresholds.push(simThresholdPct);
+            thresholds.sort((a, b) => a - b);
+        }
+        tbody.innerHTML = thresholds.map(t => {
+            const opt = findOptimalFifoSale(openLots, currentPrice, t, usdPlnRate);
+            const isSelected = simMode === 'optimal' && Math.abs(simThresholdPct - t) < 1e-9;
+            const label = t === 0 ? 'Maks. zysk (> 0%)' : `≥ +${formatNumberPL(t, 2, 0)}%`;
+            const gainCls = opt.soldQty > 1e-9 ? (normalizeZero(opt.gainUsd) >= 0 ? 'text-emerald-600' : 'text-rose-600') : 'text-slate-400';
+            return `
+                <tr data-sim-row-threshold="${t}" class="${isSelected ? 'is-selected' : ''}" title="Kliknij, aby ustawić próg ${escapeHtml(label)}">
+                    <td>${escapeHtml(label)}</td>
+                    <td class="cell-num font-semibold text-slate-900">${renderQtyHtml(opt.soldQty, ' szt.')}</td>
+                    <td class="cell-num text-slate-600">${opt.consumedLots.length}</td>
+                    <td class="cell-num font-semibold ${gainCls}">${opt.soldQty > 1e-9 ? formatSignedUSD(opt.gainUsd) : '—'}</td>
+                    <td class="cell-num ${gainCls}">${opt.soldQty > 1e-9 ? formatPct(opt.gainPct) : '—'}</td>
+                    <td class="cell-num font-medium text-slate-800">${opt.soldQty > 1e-9 ? formatPLN(opt.netProceedsPln) : '—'}</td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    renderSimCurveChart(openLots, currentPrice, usdPlnRate, peakSale, simResult);
+}
+
+function renderSimCurveChart(openLots, currentPrice, usdPlnRate, peakSale, simResult) {
+    const canvas = document.getElementById('sim-curve-chart');
+    if (!canvas || typeof Chart === 'undefined') return;
+    const ctx = canvas.getContext('2d');
+
+    const points = buildFifoCurvePoints(openLots, currentPrice, usdPlnRate);
+    currentSimCurvePoints = points;
+
+    const curveData = points.map(pt => ({ x: pt.x, y: pt.y }));
+    const peakData = peakSale && peakSale.soldQty > 1e-9
+        ? [{ x: Number(peakSale.soldQty.toFixed(6)), y: Number(peakSale.gainUsd.toFixed(2)) }]
+        : [];
+    const selectedData = points.length > 1
+        ? [{ x: Number(simResult.soldQty.toFixed(6)), y: Number(simResult.gainUsd.toFixed(2)) }]
+        : [];
+    const xMax = points.length > 1 ? points[points.length - 1].x : 1;
+    const pointRadius = points.length <= 30 ? 3 : 0;
+
+    if (simCurveChartInstance) {
+        simCurveChartInstance.data.datasets[0].data = curveData;
+        simCurveChartInstance.data.datasets[0].pointRadius = pointRadius;
+        simCurveChartInstance.data.datasets[1].data = peakData;
+        simCurveChartInstance.data.datasets[2].data = selectedData;
+        simCurveChartInstance.options.scales.x.max = xMax;
+        simCurveChartInstance.update('none');
+        return;
+    }
+
+    simCurveChartInstance = new Chart(ctx, {
+        type: 'line',
+        data: {
+            datasets: [
+                {
+                    label: 'Zysk FIFO (USD)',
+                    order: 3,
+                    data: curveData,
+                    borderWidth: 2.5,
+                    tension: 0,
+                    pointRadius,
+                    pointHoverRadius: 5,
+                    pointBackgroundColor: '#0f172a',
+                    pointBorderColor: '#ffffff',
+                    pointBorderWidth: 1.5,
+                    fill: {
+                        target: 'origin',
+                        above: 'rgba(16, 185, 129, 0.12)',
+                        below: 'rgba(244, 63, 94, 0.12)'
+                    },
+                    segment: {
+                        borderColor: (segCtx) => {
+                            const y0 = segCtx && segCtx.p0 && segCtx.p0.parsed ? segCtx.p0.parsed.y : 0;
+                            const y1 = segCtx && segCtx.p1 && segCtx.p1.parsed ? segCtx.p1.parsed.y : 0;
+                            return y1 >= y0 - 1e-6 ? '#059669' : '#e11d48';
+                        }
+                    }
+                },
+                {
+                    label: 'Maks. zysk',
+                    order: 2,
+                    data: peakData,
+                    showLine: false,
+                    pointRadius: 8,
+                    pointHoverRadius: 9,
+                    pointBackgroundColor: 'rgba(255, 255, 255, 0.85)',
+                    pointBorderColor: '#059669',
+                    pointBorderWidth: 2
+                },
+                {
+                    label: 'Wybrana ilość',
+                    order: 1,
+                    data: selectedData,
+                    showLine: false,
+                    pointRadius: 5,
+                    pointHoverRadius: 6,
+                    pointBackgroundColor: '#0f172a',
+                    pointBorderColor: '#ffffff',
+                    pointBorderWidth: 1.5
+                }
+            ]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            interaction: {
+                mode: 'nearest',
+                axis: 'x',
+                intersect: false
+            },
+            onClick: function(event, elements, chart) {
+                if (!currentSimCurvePoints.length || !chart || !chart.scales || !chart.scales.x) return;
+                const xVal = chart.scales.x.getValueForPixel(event.x);
+                if (!Number.isFinite(xVal)) return;
+                let nearest = currentSimCurvePoints[0];
+                let minDist = Math.abs(nearest.x - xVal);
+                for (const pt of currentSimCurvePoints) {
+                    const d = Math.abs(pt.x - xVal);
+                    if (d < minDist) {
+                        minDist = d;
+                        nearest = pt;
+                    }
+                }
+                simMode = 'manual';
+                simManualQty = nearest.x;
+                render();
+            },
+            plugins: {
+                legend: { display: false },
+                tooltip: {
+                    backgroundColor: 'rgba(15, 23, 42, 0.94)',
+                    padding: 12,
+                    cornerRadius: 10,
+                    displayColors: false,
+                    filter: (item) => item.datasetIndex === 0,
+                    callbacks: {
+                        title: function(items) {
+                            if (!items.length) return '';
+                            const pt = currentSimCurvePoints[items[0].dataIndex];
+                            if (!pt || pt.lotCount === 0) return '0 szt. (bez sprzedaży)';
+                            return `Do lotu #${pt.lotCount} (${pt.date})`;
+                        },
+                        label: function(context) {
+                            const pt = currentSimCurvePoints[context.dataIndex];
+                            if (!pt || pt.lotCount === 0) return 'Kliknij punkt na krzywej, aby zasymulować';
+                            return [
+                                `Sprzedaż FIFO: ${formatQty(pt.x)} szt.`,
+                                `Łączny zysk: ${formatSignedUSD(pt.y)} (${formatPct(pt.gainPct)})`,
+                                `Ostatni lot: ${formatPct(pt.lastLotGainPct)} vs FMV`,
+                                `Na rękę po 19%: ${formatPLN(pt.netProceedsPln)}`
+                            ];
+                        }
+                    }
+                }
+            },
+            scales: {
+                x: {
+                    type: 'linear',
+                    min: 0,
+                    max: xMax,
+                    grid: { display: false },
+                    ticks: {
+                        color: '#64748b',
+                        font: { family: "'Inter', system-ui, -apple-system, sans-serif", size: 11 },
+                        maxTicksLimit: 7,
+                        maxRotation: 0,
+                        callback: value => formatQtyCompact(value)
+                    }
+                },
+                y: {
+                    grid: {
+                        color: (context) => (context.tick && context.tick.value === 0 ? '#94a3b8' : '#f1f5f9'),
+                        lineWidth: (context) => (context.tick && context.tick.value === 0 ? 1.5 : 1)
+                    },
+                    ticks: {
+                        color: '#64748b',
+                        font: { family: "'Inter', system-ui, -apple-system, sans-serif", size: 11 },
+                        callback: value => formatCompactAxisUSD(value)
                     }
                 }
             }
@@ -1410,6 +1986,82 @@ if (typeof document !== 'undefined') {
         if (txSearchInput) {
             txSearchInput.addEventListener('input', (e) => {
                 txSearchQuery = e.target.value || '';
+                render();
+            });
+        }
+
+        // Planer sprzedaży w okienku (FIFO)
+        const simThresholdInput = document.getElementById('sim-threshold-input');
+        document.querySelectorAll('[data-sim-preset]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                simMode = 'optimal';
+                simThresholdPct = Math.max(0, Number(btn.dataset.simPreset) || 0);
+                if (simThresholdInput) simThresholdInput.value = String(Number(simThresholdPct.toFixed(2)));
+                render();
+            });
+        });
+
+        if (simThresholdInput) {
+            simThresholdInput.addEventListener('input', (e) => {
+                const val = parseFloat(e.target.value);
+                simMode = 'optimal';
+                simThresholdPct = Number.isFinite(val) ? Math.max(0, val) : 0;
+                render();
+            });
+        }
+
+        const simQtySlider = document.getElementById('sim-qty-slider');
+        if (simQtySlider) {
+            simQtySlider.addEventListener('input', (e) => {
+                const val = parseFloat(e.target.value);
+                simMode = 'manual';
+                simManualQty = Number.isFinite(val) ? Math.max(0, val) : 0;
+                render();
+            });
+        }
+
+        const simQtyInput = document.getElementById('sim-qty-input');
+        if (simQtyInput) {
+            simQtyInput.addEventListener('input', (e) => {
+                const val = parseFloat(e.target.value);
+                simMode = 'manual';
+                simManualQty = Number.isFinite(val) ? Math.max(0, val) : 0;
+                render();
+            });
+        }
+
+        document.querySelectorAll('[data-sim-share-pct]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const pct = Math.max(0, Number(btn.dataset.simSharePct) || 0);
+                const totalHeld = calculateFIFO().openLots.reduce((acc, l) => acc + l.remainingQty, 0);
+                simMode = 'manual';
+                simManualQty = totalHeld * (pct / 100);
+                render();
+            });
+        });
+
+        const simMatrixBody = document.getElementById('table-sim-thresholds');
+        if (simMatrixBody) {
+            simMatrixBody.addEventListener('click', (e) => {
+                const row = e.target.closest('tr[data-sim-row-threshold]');
+                if (!row) return;
+                simMode = 'optimal';
+                simThresholdPct = Math.max(0, Number(row.dataset.simRowThreshold) || 0);
+                if (simThresholdInput) simThresholdInput.value = String(Number(simThresholdPct.toFixed(2)));
+                render();
+            });
+        }
+
+        const simCallout = document.getElementById('sim-callout');
+        if (simCallout) {
+            simCallout.addEventListener('click', (e) => {
+                const jumpBtn = e.target.closest('[data-sim-jump-qty], [data-sim-preset-jump]');
+                if (!jumpBtn) return;
+                simMode = 'optimal';
+                simThresholdPct = jumpBtn.hasAttribute('data-sim-preset-jump')
+                    ? Math.max(0, Number(jumpBtn.dataset.simPresetJump) || 0)
+                    : 0;
+                if (simThresholdInput) simThresholdInput.value = String(Number(simThresholdPct.toFixed(2)));
                 render();
             });
         }

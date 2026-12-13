@@ -474,3 +474,80 @@ test('formats grouped Polish quantities/PLN, compact USD axis ticks, and aggrega
     assert.deepEqual(res.seriesEmpty.items, []);
 });
 
+test('simulates and optimizes FIFO sales for max gain, hurdle thresholds, intermediate dips, and curve points', () => {
+    const ctx = loadAppContext();
+    const res = ctx.runJson(`(() => {
+        const monotonicLots = [
+            { id: 'm1', date: '2025-01-10', desc: 'G1', remainingQty: 10, fmv: 80 },
+            { id: 'm2', date: '2025-04-10', desc: 'G1', remainingQty: 20, fmv: 100 },
+            { id: 'm3', date: '2025-07-10', desc: 'G2', remainingQty: 15, fmv: 115 },
+            { id: 'm4', date: '2025-10-10', desc: 'G2', remainingQty: 25, fmv: 150 }
+        ];
+        const exactBoundaryLot = [
+            { id: 'e1', date: '2025-02-01', desc: 'EXACT', remainingQty: 10, fmv: 100 }
+        ];
+        const dipRecoveryLots = [
+            { id: 'd1', date: '2025-01-01', desc: 'D1', remainingQty: 10, fmv: 100 },
+            { id: 'd2', date: '2025-04-01', desc: 'D2', remainingQty: 10, fmv: 160 },
+            { id: 'd3', date: '2025-07-01', desc: 'D3', remainingQty: 30, fmv: 80 },
+            { id: 'd4', date: '2025-10-01', desc: 'D4', remainingQty: 20, fmv: 180 }
+        ];
+        const underwaterLots = [
+            { id: 'u1', date: '2026-01-01', desc: 'U1', remainingQty: 12, fmv: 120 },
+            { id: 'u2', date: '2026-04-01', desc: 'U2', remainingQty: 8, fmv: 140 }
+        ];
+
+        return {
+            optMax: findOptimalFifoSale(monotonicLots, 130, 0, 4.0),
+            opt30: findOptimalFifoSale(monotonicLots, 130, 30, 4.0),
+            optExact30: findOptimalFifoSale(exactBoundaryLot, 130, 30, 4.0),
+            optUnreachable: findOptimalFifoSale(monotonicLots, 130, 200, 4.0),
+            optDip: findOptimalFifoSale(dipRecoveryLots, 150, 0, 4.0),
+            optUnderwater: findOptimalFifoSale(underwaterLots, 90, 0, 4.0),
+            simPartial: simulateFifoSale(monotonicLots, 55, 130, 4.0),
+            curve: buildFifoCurvePoints(monotonicLots, 130, 4.0)
+        };
+    })()`);
+
+    approx(res.optMax.soldQty, 45);
+    approx(res.optMax.gainUsd, 1325);
+    assert.equal(res.optMax.losingLotsCount, 0);
+    approx(res.optMax.trailingLossQty, 0);
+
+    approx(res.opt30.soldQty, 30);
+    approx(res.opt30.gainUsd, 1100);
+
+    approx(res.optExact30.soldQty, 10);
+    approx(res.optExact30.gainPct, 30);
+
+    approx(res.optUnreachable.soldQty, 0);
+    approx(res.optUnderwater.soldQty, 0);
+
+    approx(res.optDip.soldQty, 50);
+    approx(res.optDip.gainUsd, 2500);
+    assert.equal(res.optDip.losingLotsCount, 1);
+    approx(res.optDip.losingLotsLossUsd, 100);
+    approx(res.optDip.trailingLossQty, 0);
+
+    approx(res.simPartial.soldQty, 55);
+    assert.equal(res.simPartial.fullLotsCount, 3);
+    approx(res.simPartial.partialLot.qty, 10);
+    approx(res.simPartial.trailingLossQty, 10);
+    approx(res.simPartial.trailingLossUsd, 200);
+    approx(res.simPartial.proceeds, 7150);
+    approx(res.simPartial.taxUsd, 1358.50);
+    approx(res.simPartial.taxPln, 5434.00);
+    approx(res.simPartial.netProceedsUsd, 5791.50);
+    approx(res.simPartial.netProceedsPln, 23166.00);
+    approx(res.simPartial.remainingShares, 15);
+    assert.equal(res.simPartial.remainingLotsCount, 1);
+
+    assert.equal(res.curve.length, 5);
+    assert.equal(res.curve[0].x, 0);
+    assert.equal(res.curve[0].y, 0);
+    approx(res.curve[3].x, 45);
+    approx(res.curve[3].y, 1325);
+    approx(res.curve[4].x, 70);
+    approx(res.curve[4].y, 825);
+});
+
