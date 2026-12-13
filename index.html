@@ -13,7 +13,7 @@
     <script src="./vendor/pdf.min.js" defer></script>
     <script src="./app.js" defer></script>
 </head>
-<body class="bg-slate-50 text-slate-900 font-sans antialiased min-h-screen flex flex-col">
+<body class="app-body text-slate-900 font-sans antialiased min-h-screen flex flex-col">
 
     <!-- Powiadomienia Toast -->
     <div id="toast-container" aria-live="polite" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full px-4 sm:px-0 pointer-events-none"></div>
@@ -37,7 +37,7 @@
     </div>
 
     <!-- Górny pasek nawigacyjny i konfiguracyjny -->
-    <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+    <header class="app-header border-b border-slate-200 sticky top-0 z-30 shadow-sm">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
             <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
                 <!-- Logo i tytuł -->
@@ -46,7 +46,10 @@
                         RSU
                     </div>
                     <div>
-                        <h1 class="text-lg sm:text-xl font-bold text-slate-900 leading-tight">Analizator RSU Shareworks</h1>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <h1 class="text-lg sm:text-xl font-bold text-slate-900 leading-tight">Analizator RSU Shareworks</h1>
+                            <span class="offline-pill">100% offline</span>
+                        </div>
                         <p class="text-xs text-slate-500">Rozliczanie partii metodą FIFO • Import PDF • Podatek 19% (PL)</p>
                     </div>
                 </div>
@@ -103,60 +106,65 @@
         <!-- Karty KPI (Dashboard) -->
         <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" aria-label="Podsumowanie portfela RSU">
             <!-- KPI 1: Posiadane akcje -->
-            <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm flex flex-col justify-between">
-                <div class="flex items-center justify-between mb-2">
-                    <span class="text-xs font-semibold uppercase tracking-wider text-slate-500">Posiadane akcje</span>
-                    <span class="text-xs font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 tabular-nums" id="kpi-open-lots-count">0 lotów</span>
+            <div class="kpi-card">
+                <div class="kpi-head">
+                    <span class="kpi-label">Posiadane akcje</span>
+                    <span class="kpi-pill" id="kpi-open-lots-count">0 lotów</span>
                 </div>
                 <div>
-                    <div class="text-2xl font-bold text-slate-900 tabular-nums" id="kpi-shares-held">0 szt.</div>
-                    <div class="text-sm font-medium text-slate-600 mt-1 tabular-nums">
+                    <div class="kpi-value text-slate-900" id="kpi-shares-held">0 szt.</div>
+                    <div class="kpi-sub-strong mt-1">
                         Wartość: <span class="font-semibold text-slate-900" id="kpi-current-value">$0.00</span>
                     </div>
-                    <div class="text-xs text-slate-400 mt-0.5 tabular-nums" id="kpi-current-value-pln">0,00 zł</div>
+                    <div class="kpi-sub-muted mt-0.5" id="kpi-current-value-pln">0,00 zł</div>
                 </div>
             </div>
 
             <!-- KPI 2: Niezrealizowany wynik vs FMV -->
-            <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm flex flex-col justify-between">
-                <div class="flex items-center justify-between mb-2">
-                    <span class="text-xs font-semibold uppercase tracking-wider text-slate-500">Wynik otwartych (vs FMV)</span>
-                    <span class="text-xs font-semibold px-2 py-0.5 rounded-full tabular-nums" id="kpi-unrealized-pct-badge">0.00%</span>
+            <div class="kpi-card">
+                <div class="kpi-head">
+                    <span class="kpi-label">Wynik otwartych</span>
+                    <span class="kpi-pill" id="kpi-unrealized-pct-badge">0.00%</span>
                 </div>
                 <div>
-                    <div class="text-2xl font-bold tabular-nums" id="kpi-unrealized-usd">$0.00</div>
-                    <div class="text-xs text-slate-400 mt-0.5 tabular-nums" id="kpi-unrealized-pln">0,00 zł</div>
-                    <div class="text-xs text-slate-500 mt-1 tabular-nums">
-                        Wartość w dniu vestingu: <span class="font-medium text-slate-700" id="kpi-cost-basis">$0.00</span>
+                    <div class="kpi-value" id="kpi-unrealized-usd">$0.00</div>
+                    <div class="kpi-sub-strong font-medium mt-1" id="kpi-unrealized-pln">0,00 zł</div>
+                    <div class="kpi-sub-muted mt-0.5">
+                        Koszt FMV: <span class="font-medium text-slate-700" id="kpi-cost-basis">$0.00</span>
                     </div>
                 </div>
             </div>
 
             <!-- KPI 3: Podział Na plusie vs Na minusie -->
-            <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm flex flex-col justify-between">
-                <span class="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">Podział obecnych akcji</span>
-                <div class="space-y-2.5">
-                    <div class="space-y-1.5">
-                        <div class="flex items-center justify-between text-sm">
-                            <span class="flex items-center gap-1.5 text-emerald-700 font-medium">
-                                <span class="w-2 h-2 rounded-full bg-emerald-500"></span> Na plusie
-                            </span>
-                            <div class="text-right tabular-nums">
-                                <span class="font-bold text-slate-900" id="kpi-profit-shares">0 szt.</span>
-                                <span class="text-xs text-slate-500 ml-1" id="kpi-profit-val">($0.00)</span>
-                            </div>
-                        </div>
-                        <div class="flex items-center justify-between text-sm">
-                            <span class="flex items-center gap-1.5 text-rose-700 font-medium">
-                                <span class="w-2 h-2 rounded-full bg-rose-500"></span> Na minusie
-                            </span>
-                            <div class="text-right tabular-nums">
-                                <span class="font-bold text-slate-900" id="kpi-loss-shares">0 szt.</span>
-                                <span class="text-xs text-slate-500 ml-1" id="kpi-loss-val">($0.00)</span>
-                            </div>
+            <div class="kpi-card">
+                <div class="kpi-head">
+                    <span class="kpi-label">Podział akcji</span>
+                    <span class="kpi-pill" id="kpi-split-lots-count">0 / 0</span>
+                </div>
+                <div class="kpi-split-list">
+                    <div class="kpi-split-row">
+                        <span class="kpi-split-label text-emerald-700">
+                            <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+                            Na plusie
+                            <span class="kpi-split-pct" id="kpi-profit-pct">0%</span>
+                        </span>
+                        <div class="kpi-split-nums">
+                            <span class="kpi-split-shares" id="kpi-profit-shares">0 szt.</span>
+                            <span class="kpi-split-usd" id="kpi-profit-val">$0.00</span>
                         </div>
                     </div>
-                    <div class="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden flex" aria-hidden="true">
+                    <div class="kpi-split-row">
+                        <span class="kpi-split-label text-rose-700">
+                            <span class="w-2 h-2 rounded-full bg-rose-500"></span>
+                            Na minusie
+                            <span class="kpi-split-pct" id="kpi-loss-pct">0%</span>
+                        </span>
+                        <div class="kpi-split-nums">
+                            <span class="kpi-split-shares" id="kpi-loss-shares">0 szt.</span>
+                            <span class="kpi-split-usd" id="kpi-loss-val">$0.00</span>
+                        </div>
+                    </div>
+                    <div class="kpi-split-track" aria-hidden="true">
                         <div id="kpi-split-profit-bar" class="h-full bg-emerald-500 transition-all duration-300" style="width: 0%"></div>
                         <div id="kpi-split-loss-bar" class="h-full bg-rose-500 transition-all duration-300" style="width: 0%"></div>
                     </div>
@@ -164,25 +172,25 @@
             </div>
 
             <!-- KPI 4: Zrealizowana sprzedaż i podatek 19% -->
-            <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm flex flex-col justify-between">
-                <div class="flex items-center justify-between mb-2">
-                    <span class="text-xs font-semibold uppercase tracking-wider text-slate-500">Sprzedaż &amp; Podatek 19%</span>
-                    <span class="text-xs font-medium text-slate-500 tabular-nums" id="kpi-sold-shares">0 szt.</span>
+            <div class="kpi-card">
+                <div class="kpi-head">
+                    <span class="kpi-label">Sprzedaż i podatek</span>
+                    <span class="kpi-pill" id="kpi-sold-shares">0 szt.</span>
                 </div>
                 <div>
-                    <div class="text-lg font-bold text-slate-900 tabular-nums" id="kpi-realized-proceeds">$0.00</div>
-                    <div class="text-xs text-slate-500 mt-1 flex flex-col gap-0.5 tabular-nums">
+                    <div class="kpi-value text-slate-900" id="kpi-realized-proceeds">$0.00</div>
+                    <div class="kpi-sub-muted mt-1 flex flex-col gap-0.5">
                         <span>Wynik vs FMV: <strong id="kpi-realized-vs-fmv">$0.00</strong></span>
-                        <span>Podatek 19%: <strong class="text-slate-800" id="kpi-tax-usd">$0.00</strong> (<span id="kpi-tax-pln">0,00 zł</span>)</span>
+                        <span>Podatek 19%: <strong class="text-slate-800" id="kpi-tax-usd">$0.00</strong> <span class="text-slate-600">(<span id="kpi-tax-pln">0,00 zł</span>)</span></span>
                     </div>
                 </div>
             </div>
         </section>
 
         <!-- Panel wprowadzania danych + Wykres -->
-        <section class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <!-- Panel wprowadzania danych (5 kolumn) -->
-            <div class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+        <section class="workspace-grid">
+            <!-- Panel wprowadzania danych -->
+            <div class="surface-card overflow-hidden flex flex-col">
                 <div class="border-b border-slate-200 bg-slate-50/70 px-3 pt-3 overflow-x-auto">
                     <div class="flex gap-1 whitespace-nowrap" role="tablist" aria-label="Metody dodawania transakcji">
                         <button type="button" role="tab" aria-selected="true" aria-controls="tab-pdf"
@@ -191,11 +199,11 @@
                         </button>
                         <button type="button" role="tab" aria-selected="false" aria-controls="form-manual"
                             class="tab-btn px-3 py-2 text-xs font-medium rounded-t-xl border-b-2 border-transparent text-slate-500 hover:text-slate-800 transition" data-tab="manual">
-                            Dodaj ręcznie
+                            Ręcznie
                         </button>
                         <button type="button" role="tab" aria-selected="false" aria-controls="tab-paste"
                             class="tab-btn px-3 py-2 text-xs font-medium rounded-t-xl border-b-2 border-transparent text-slate-500 hover:text-slate-800 transition" data-tab="paste">
-                            Wklej tekst
+                            Wklej
                         </button>
                         <button type="button" role="tab" aria-selected="false" aria-controls="tab-csv"
                             class="tab-btn px-3 py-2 text-xs font-medium rounded-t-xl border-b-2 border-transparent text-slate-500 hover:text-slate-800 transition" data-tab="csv">
@@ -273,7 +281,7 @@
                         </button>
                     </div>
 
-                    <!-- Zakładka 3: Import CSV -->
+                    <!-- Zakładka 4: Import CSV -->
                     <div id="tab-csv" role="tabpanel" class="tab-content hidden space-y-4">
                         <div class="bg-slate-50 rounded-xl p-3 border border-slate-200 text-xs text-slate-600 space-y-1">
                             <p class="font-semibold text-slate-800">Wymagany format pliku CSV:</p>
@@ -295,47 +303,57 @@
                 </div>
             </div>
 
-            <!-- Wykres wyników otwartych lotów (7 kolumn) -->
-            <div class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-col">
-                <div class="flex items-center justify-between mb-4">
+            <!-- Wykres wyników otwartych lotów -->
+            <div class="surface-card p-5 flex flex-col">
+                <div class="flex flex-wrap items-start justify-between gap-3 mb-4">
                     <div>
                         <h2 class="text-base font-bold text-slate-900">Zysk / Strata otwartych lotów (USD)</h2>
-                        <p class="text-xs text-slate-500">Porównanie aktualnej ceny akcji z ceną vestingu (FMV) dla każdej pozostałej partii</p>
+                        <p id="chart-summary" class="text-xs text-slate-500 mt-0.5">Porównanie aktualnej ceny akcji z ceną vestingu (FMV) dla każdej pozostałej partii</p>
+                    </div>
+                    <div class="segmented-control" role="group" aria-label="Grupowanie wykresu">
+                        <button type="button" class="seg-btn is-active" data-chart-mode="lots">Loty</button>
+                        <button type="button" class="seg-btn" data-chart-mode="quarters">Kwartały</button>
+                        <button type="button" class="seg-btn" data-chart-mode="years">Lata</button>
                     </div>
                 </div>
-                <div class="relative flex-1 min-h-[240px] w-full">
+                <div class="chart-canvas-wrap">
                     <canvas id="lots-chart"></canvas>
                 </div>
             </div>
         </section>
 
         <!-- Tabela 1: Otwarte loty -->
-        <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div class="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <section class="surface-card overflow-hidden">
+            <div class="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                     <h2 class="text-base font-bold text-slate-900">Otwarte loty (Akcje, które nadal masz)</h2>
-                    <p class="text-xs text-slate-500">Stan po rozliczeniu wszystkich sprzedaży metodą FIFO</p>
+                    <p class="text-xs text-slate-500">Stan po rozliczeniu wszystkich sprzedaży metodą FIFO · dokładna liczba akcji po najechaniu</p>
+                </div>
+                <div class="segmented-control" role="group" aria-label="Filtruj otwarte loty">
+                    <button type="button" id="filter-lots-all" class="seg-btn is-active" data-lot-filter="all">Wszystkie</button>
+                    <button type="button" id="filter-lots-profit" class="seg-btn" data-lot-filter="profit">Na plusie</button>
+                    <button type="button" id="filter-lots-loss" class="seg-btn" data-lot-filter="loss">Na minusie</button>
                 </div>
             </div>
-            <div class="overflow-x-auto">
-                <table class="w-full text-left border-collapse">
+            <div class="table-scroll">
+                <table class="data-table">
                     <thead>
-                        <tr class="bg-slate-50 text-xs font-semibold text-slate-500 uppercase tracking-wider border-b border-slate-200">
-                            <th class="px-5 py-3">Data vestingu</th>
-                            <th class="px-5 py-3">Opis / Grant</th>
-                            <th class="px-5 py-3 text-right">Otrzymano</th>
-                            <th class="px-5 py-3 text-right">Pozostało</th>
-                            <th class="px-5 py-3 text-right">Cena FMV</th>
-                            <th class="px-5 py-3 text-right">Aktualna wartość</th>
-                            <th class="px-5 py-3 text-right">Wynik (USD)</th>
-                            <th class="px-5 py-3 text-right">Wynik (%)</th>
-                            <th class="px-5 py-3 text-center">Status</th>
+                        <tr>
+                            <th>Data vestingu</th>
+                            <th>Opis / Grant</th>
+                            <th class="text-right">Otrzymano</th>
+                            <th class="text-right">Pozostało</th>
+                            <th class="text-right">Cena FMV</th>
+                            <th class="text-right">Aktualna wartość</th>
+                            <th class="text-right">Wynik (USD)</th>
+                            <th class="text-right">Wynik (%)</th>
+                            <th class="text-center">Status</th>
                         </tr>
                     </thead>
-                    <tbody id="table-open-lots" class="divide-y divide-slate-100 text-sm">
+                    <tbody id="table-open-lots" class="text-sm">
                         <!-- Wypełniane przez JS -->
                     </tbody>
-                    <tfoot id="tfoot-open-lots" class="bg-slate-50/90 border-t border-slate-200 text-sm font-semibold">
+                    <tfoot id="tfoot-open-lots" class="text-sm">
                         <!-- Wypełniane przez JS -->
                     </tfoot>
                 </table>
@@ -343,28 +361,28 @@
         </section>
 
         <!-- Tabela 2: Historia sprzedaży (FIFO) -->
-        <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <section class="surface-card overflow-hidden">
             <div class="px-5 py-4 border-b border-slate-200">
                 <h2 class="text-base font-bold text-slate-900">Historia sprzedaży (Rozliczenie FIFO)</h2>
                 <p class="text-xs text-slate-500">Podatek 19% (Belki) liczony od całego przychodu ze sprzedaży (koszt nabycia RSU = 0 zł)</p>
             </div>
-            <div class="overflow-x-auto">
-                <table class="w-full text-left border-collapse">
+            <div class="table-scroll">
+                <table class="data-table">
                     <thead>
-                        <tr class="bg-slate-50 text-xs font-semibold text-slate-500 uppercase tracking-wider border-b border-slate-200">
-                            <th class="px-5 py-3">Data sprzedaży</th>
-                            <th class="px-5 py-3 text-right">Ilość</th>
-                            <th class="px-5 py-3 text-right">Cena sprzedaży</th>
-                            <th class="px-5 py-3 text-right">Przychód (USD)</th>
-                            <th class="px-5 py-3 text-right">Podatek 19% (USD / PLN)</th>
-                            <th class="px-5 py-3 text-right">Śr. FMV zdjętych lotów</th>
-                            <th class="px-5 py-3 text-right">Wynik vs FMV</th>
+                        <tr>
+                            <th>Data sprzedaży</th>
+                            <th class="text-right">Ilość</th>
+                            <th class="text-right">Cena sprzedaży</th>
+                            <th class="text-right">Przychód (USD)</th>
+                            <th class="text-right">Podatek 19% (USD / PLN)</th>
+                            <th class="text-right">Śr. FMV zdjętych lotów</th>
+                            <th class="text-right">Wynik vs FMV</th>
                         </tr>
                     </thead>
-                    <tbody id="table-sales-history" class="divide-y divide-slate-100 text-sm">
+                    <tbody id="table-sales-history" class="text-sm">
                         <!-- Wypełniane przez JS -->
                     </tbody>
-                    <tfoot id="tfoot-sales-history" class="bg-slate-50/90 border-t border-slate-200 text-sm font-semibold">
+                    <tfoot id="tfoot-sales-history" class="text-sm">
                         <!-- Wypełniane przez JS -->
                     </tfoot>
                 </table>
@@ -372,28 +390,38 @@
         </section>
 
         <!-- Tabela 3: Wszystkie wprowadzone transakcje -->
-        <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-                <div>
-                    <h2 class="text-base font-bold text-slate-900">Wszystkie wprowadzone transakcje</h2>
-                    <p class="text-xs text-slate-500">Chronologiczna lista wpisów źródłowych</p>
+        <section class="surface-card overflow-hidden">
+            <div class="px-5 py-4 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div class="flex items-center gap-3">
+                    <div>
+                        <h2 class="text-base font-bold text-slate-900">Wszystkie wprowadzone transakcje</h2>
+                        <p class="text-xs text-slate-500">Chronologiczna lista wpisów źródłowych (pełna precyzja ułamkowa)</p>
+                    </div>
+                    <span class="kpi-pill" id="total-tx-count">0 wpisów</span>
                 </div>
-                <span class="text-xs font-medium text-slate-500 tabular-nums" id="total-tx-count">0 wpisów</span>
+                <div class="flex flex-wrap items-center gap-2">
+                    <div class="segmented-control" role="group" aria-label="Filtruj typ transakcji">
+                        <button type="button" class="seg-btn is-active" data-tx-filter="all">Wszystkie</button>
+                        <button type="button" class="seg-btn" data-tx-filter="VEST">Vesting</button>
+                        <button type="button" class="seg-btn" data-tx-filter="SELL">Sprzedaż</button>
+                    </div>
+                    <input type="search" id="tx-search" class="table-search-input" placeholder="Szukaj (data, grant, WRC)..." aria-label="Szukaj transakcji">
+                </div>
             </div>
-            <div class="overflow-x-auto">
-                <table class="w-full text-left border-collapse">
+            <div class="table-scroll">
+                <table class="data-table">
                     <thead>
-                        <tr class="bg-slate-50 text-xs font-semibold text-slate-500 uppercase tracking-wider border-b border-slate-200">
-                            <th class="px-5 py-3">Data</th>
-                            <th class="px-5 py-3">Typ</th>
-                            <th class="px-5 py-3">Opis / Grant</th>
-                            <th class="px-5 py-3 text-right">Ilość (szt.)</th>
-                            <th class="px-5 py-3 text-right">Cena (USD)</th>
-                            <th class="px-5 py-3 text-right">Wartość (USD)</th>
-                            <th class="px-5 py-3 text-center">Akcja</th>
+                        <tr>
+                            <th>Data</th>
+                            <th>Typ</th>
+                            <th>Opis / Grant</th>
+                            <th class="text-right">Ilość (szt.)</th>
+                            <th class="text-right">Cena (USD)</th>
+                            <th class="text-right">Wartość (USD)</th>
+                            <th class="text-center">Akcja</th>
                         </tr>
                     </thead>
-                    <tbody id="table-all-tx" class="divide-y divide-slate-100 text-sm">
+                    <tbody id="table-all-tx" class="text-sm">
                         <!-- Wypełniane przez JS -->
                     </tbody>
                 </table>
@@ -404,8 +432,8 @@
 
     <!-- Stopka -->
     <footer class="bg-white border-t border-slate-200 py-4 mt-8">
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center text-xs text-slate-400">
-            Tryb 100% offline: zero zewnętrznych CDN-ów, blokada ruchu wychodcego (CSP connect-src 'none'). Dane i pliki PDF są przetwarzane wyłącznie lokalnie w Twojej przeglądarce. Narzędzie ma charakter pomocniczy i nie stanowi porady podatkowej.
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center text-xs text-slate-500">
+            Tryb 100% offline: zero zewnętrznych CDN-ów, blokada ruchu wychodzącego (CSP connect-src 'none'). Dane i pliki PDF są przetwarzane wyłącznie lokalnie w Twojej przeglądarce. Narzędzie ma charakter pomocniczy i nie stanowi porady podatkowej.
         </div>
     </footer>
 </body>

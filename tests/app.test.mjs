@@ -412,3 +412,65 @@ test('enforces strict CSP, no inline JS/handlers, and zero external URLs', () =>
     assert.deepEqual(urlsInHtml, []);
     assert.deepEqual(urlsInAppJs, []);
 });
+
+test('formats grouped Polish quantities/PLN, compact USD axis ticks, and aggregates chart series', () => {
+    const ctx = loadAppContext();
+    const res = ctx.runJson(`(() => {
+        const sampleLots = [
+            { date: '2025-01-15', desc: 'G1', remainingQty: 10.5, costBasis: 1050, currentVal: 1312.5, gainUsd: 262.5, gainPct: 25, isProfit: true },
+            { date: '2025-03-10', desc: 'G1', remainingQty: 20, costBasis: 2000, currentVal: 2500, gainUsd: 500, gainPct: 25, isProfit: true },
+            { date: '2025-11-20', desc: 'G2', remainingQty: 15, costBasis: 2100, currentVal: 1875, gainUsd: -225, gainPct: -10.71, isProfit: false },
+            { date: '2026-02-01', desc: 'G3', remainingQty: 5, costBasis: 700, currentVal: 625, gainUsd: -75, gainPct: -10.71, isProfit: false }
+        ];
+        return {
+            qtyExact: formatQty(2468.135791),
+            qtyCompact: formatQtyCompact(2468.135791),
+            qtyRoundedTrue: isQtyRounded(2468.135791),
+            qtyIntCompact: formatQtyCompact(1250),
+            qtyIntRounded: isQtyRounded(1250),
+            qtyTinyCompact: formatQtyCompact(0.0004),
+            plnGrouped: formatPLN(2850),
+            axis16k: formatCompactAxisUSD(16000),
+            axisNeg4k: formatCompactAxisUSD(-4000),
+            axisNeg2500: formatCompactAxisUSD(-2500),
+            axis500: formatCompactAxisUSD(500),
+            axisZero: formatCompactAxisUSD(0),
+            seriesLots: buildChartSeries(sampleLots, 'lots'),
+            seriesQuarters: buildChartSeries(sampleLots, 'quarters'),
+            seriesYears: buildChartSeries(sampleLots, 'years'),
+            seriesEmpty: buildChartSeries([], 'lots')
+        };
+    })()`);
+
+    assert.equal(res.qtyExact, '2\u00A0468,135791');
+    assert.equal(res.qtyCompact, '2\u00A0468,14');
+    assert.equal(res.qtyRoundedTrue, true);
+    assert.equal(res.qtyIntCompact, '1\u00A0250');
+    assert.equal(res.qtyIntRounded, false);
+    assert.equal(res.qtyTinyCompact, '0,0004');
+    assert.equal(res.plnGrouped, '2\u00A0850,00 zł');
+
+    assert.equal(res.axis16k, '$16k');
+    assert.equal(res.axisNeg4k, '-$4k');
+    assert.equal(res.axisNeg2500, '-$2.5k');
+    assert.equal(res.axis500, '$500');
+    assert.equal(res.axisZero, '$0');
+
+    assert.deepEqual(res.seriesLots.labels, ['2025-01-15', '2025-03-10', '2025-11-20', '2026-02-01']);
+    assert.equal(res.seriesLots.labels.some(l => l.includes('szt.')), false);
+
+    assert.deepEqual(res.seriesQuarters.labels, ['2025 Q1', '2025 Q4', '2026 Q1']);
+    approx(res.seriesQuarters.items[0].gainUsd, 762.5);
+    approx(res.seriesQuarters.items[0].remainingQty, 30.5);
+    assert.equal(res.seriesQuarters.items[0].lotCount, 2);
+
+    assert.deepEqual(res.seriesYears.labels, ['2025', '2026']);
+    approx(res.seriesYears.items[0].gainUsd, 537.5);
+    approx(res.seriesYears.items[0].remainingQty, 45.5);
+    assert.equal(res.seriesYears.items[0].lotCount, 3);
+    approx(res.seriesYears.items[1].gainUsd, -75);
+
+    assert.deepEqual(res.seriesEmpty.labels, ['Brak danych']);
+    assert.deepEqual(res.seriesEmpty.items, []);
+});
+

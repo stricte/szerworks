@@ -11,6 +11,10 @@ if (typeof window !== 'undefined' && window.pdfjsLib) {
 const STORAGE_KEY = 'rsu_shareworks_analyzer_v1';
 let chartInstance = null;
 let currentLotsForChart = [];
+let chartGroupMode = 'lots';
+let openLotsFilter = 'all';
+let txTypeFilter = 'all';
+let txSearchQuery = '';
 let idCounter = 0;
 
 const SAMPLE_TRANSACTIONS = [
@@ -37,6 +41,22 @@ function normalizeZero(val, eps = 0.005) {
     return val;
 }
 
+function formatNumberPL(val, maxFrac, minFrac = 0) {
+    try {
+        return val.toLocaleString('pl-PL', {
+            minimumFractionDigits: minFrac,
+            maximumFractionDigits: maxFrac,
+            useGrouping: 'always'
+        });
+    } catch (_) {
+        return val.toLocaleString('pl-PL', {
+            minimumFractionDigits: minFrac,
+            maximumFractionDigits: maxFrac,
+            useGrouping: true
+        });
+    }
+}
+
 function formatUSD(val) {
     const v = normalizeZero(val);
     const sign = v < 0 ? '-' : '';
@@ -50,7 +70,7 @@ function formatSignedUSD(val) {
 
 function formatPLN(val) {
     const v = normalizeZero(val);
-    return v.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' zł';
+    return formatNumberPL(v, 2, 2) + ' zł';
 }
 
 function formatSignedPLN(val) {
@@ -60,7 +80,47 @@ function formatSignedPLN(val) {
 
 function formatQty(val) {
     if (!Number.isFinite(val) || Math.abs(val) < 1e-9) return '0';
-    return Number(val.toFixed(6)).toLocaleString('pl-PL', { maximumFractionDigits: 6 });
+    return formatNumberPL(Number(val.toFixed(6)), 6, 0);
+}
+
+function formatQtyCompact(val) {
+    if (!Number.isFinite(val) || Math.abs(val) < 1e-9) return '0';
+    if (Math.abs(val) < 0.01) return formatQty(val);
+    return formatNumberPL(Number(val.toFixed(2)), 2, 0);
+}
+
+function isQtyRounded(val) {
+    return Number.isFinite(val) && Math.abs(val) >= 0.01 && Math.abs(val - Number(val.toFixed(2))) > 1e-7;
+}
+
+function renderQtyHtml(val, suffix = '') {
+    const compact = formatQtyCompact(val) + suffix;
+    if (!isQtyRounded(val)) return escapeHtml(compact);
+    return `<span class="qty-approx" title="Dokładnie: ${escapeHtml(formatQty(val) + suffix)}">${escapeHtml(compact)}</span>`;
+}
+
+function applyCompactQtyElement(el, val, suffix = '') {
+    if (!el) return;
+    if (isQtyRounded(val)) {
+        el.title = `Dokładnie: ${formatQty(val)}${suffix}`;
+        el.innerHTML = `${renderQtyHtml(val)}${escapeHtml(suffix)}`;
+    } else {
+        el.removeAttribute('title');
+        el.textContent = formatQtyCompact(val) + suffix;
+    }
+}
+
+function formatCompactAxisUSD(val) {
+    const v = normalizeZero(val, 1e-6);
+    const sign = v < 0 ? '-' : '';
+    const abs = Math.abs(v);
+    if (abs >= 1_000_000) {
+        return `${sign}$${Number((abs / 1_000_000).toFixed(1))}M`;
+    }
+    if (abs >= 1_000) {
+        return `${sign}$${Number((abs / 1_000).toFixed(abs >= 10_000 ? 0 : 1))}k`;
+    }
+    return `${sign}$${Math.round(abs)}`;
 }
 
 function formatPct(val) {
@@ -265,11 +325,10 @@ function render() {
 
     // 2. Obliczenia KPI
     let totalSharesHeld = 0;
-    let totalInitialOpenQty = 0;
     let totalCurrentVal = 0;
     let totalCostBasis = 0;
-    let profitShares = 0, profitVal = 0;
-    let lossShares = 0, lossVal = 0;
+    let profitShares = 0, profitVal = 0, profitLotsCount = 0;
+    let lossShares = 0, lossVal = 0, lossLotsCount = 0;
 
     const enrichedOpenLots = openLots.map(lot => {
         const currentVal = lot.remainingQty * currentPrice;
@@ -279,16 +338,17 @@ function render() {
         const isProfit = gainUsd >= -1e-6;
 
         totalSharesHeld += lot.remainingQty;
-        totalInitialOpenQty += lot.initialQty;
         totalCurrentVal += currentVal;
         totalCostBasis += costBasis;
 
         if (isProfit) {
             profitShares += lot.remainingQty;
             profitVal += currentVal;
+            profitLotsCount++;
         } else {
             lossShares += lot.remainingQty;
             lossVal += currentVal;
+            lossLotsCount++;
         }
 
         return { ...lot, currentVal, costBasis, gainUsd, gainPct, isProfit };
@@ -318,7 +378,7 @@ function render() {
     // Aktualizacja kart KPI
     document.getElementById('kpi-open-lots-count').textContent =
         `${enrichedOpenLots.length} ${pluralizePL(enrichedOpenLots.length, 'lot', 'loty', 'lotów')}`;
-    document.getElementById('kpi-shares-held').textContent = `${formatQty(totalSharesHeld)} szt.`;
+    applyCompactQtyElement(document.getElementById('kpi-shares-held'), totalSharesHeld, ' szt.');
     document.getElementById('kpi-current-value').textContent = formatUSD(totalCurrentVal);
     document.getElementById('kpi-current-value-pln').textContent = formatPLN(totalCurrentVal * usdPlnRate);
 
@@ -326,23 +386,31 @@ function render() {
     const unrealBadge = document.getElementById('kpi-unrealized-pct-badge');
     const normalizedUnreal = normalizeZero(totalUnrealizedUsd);
     unrealEl.textContent = formatSignedUSD(totalUnrealizedUsd);
-    unrealEl.className = `text-2xl font-bold tabular-nums ${normalizedUnreal >= 0 ? 'text-emerald-600' : 'text-rose-600'}`;
+    unrealEl.className = `kpi-value ${normalizedUnreal >= 0 ? 'text-emerald-600' : 'text-rose-600'}`;
     unrealBadge.textContent = formatPct(totalUnrealizedPct);
-    unrealBadge.className = `text-xs font-semibold px-2 py-0.5 rounded-full tabular-nums ${normalizedUnreal >= 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`;
+    unrealBadge.className = `kpi-pill ${normalizedUnreal >= 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`;
     document.getElementById('kpi-unrealized-pln').textContent = formatSignedPLN(totalUnrealizedUsd * usdPlnRate);
     document.getElementById('kpi-cost-basis').textContent = formatUSD(totalCostBasis);
 
-    document.getElementById('kpi-profit-shares').textContent = `${formatQty(profitShares)} szt.`;
-    document.getElementById('kpi-profit-val').textContent = `(${formatUSD(profitVal)})`;
-    document.getElementById('kpi-loss-shares').textContent = `${formatQty(lossShares)} szt.`;
-    document.getElementById('kpi-loss-val').textContent = `(${formatUSD(lossVal)})`;
-
     const profitRatio = totalSharesHeld > 0 ? (profitShares / totalSharesHeld) * 100 : 0;
     const lossRatio = totalSharesHeld > 0 ? (lossShares / totalSharesHeld) * 100 : 0;
+
+    const splitLotsEl = document.getElementById('kpi-split-lots-count');
+    if (splitLotsEl) splitLotsEl.textContent = `${profitLotsCount}+ / ${lossLotsCount}−`;
+    const profitPctEl = document.getElementById('kpi-profit-pct');
+    if (profitPctEl) profitPctEl.textContent = `${totalSharesHeld > 0 ? Math.round(profitRatio) : 0}%`;
+    const lossPctEl = document.getElementById('kpi-loss-pct');
+    if (lossPctEl) lossPctEl.textContent = `${totalSharesHeld > 0 ? Math.round(lossRatio) : 0}%`;
+
+    applyCompactQtyElement(document.getElementById('kpi-profit-shares'), profitShares, ' szt.');
+    document.getElementById('kpi-profit-val').textContent = formatUSD(profitVal);
+    applyCompactQtyElement(document.getElementById('kpi-loss-shares'), lossShares, ' szt.');
+    document.getElementById('kpi-loss-val').textContent = formatUSD(lossVal);
+
     document.getElementById('kpi-split-profit-bar').style.width = `${profitRatio.toFixed(2)}%`;
     document.getElementById('kpi-split-loss-bar').style.width = `${lossRatio.toFixed(2)}%`;
 
-    document.getElementById('kpi-sold-shares').textContent = `${formatQty(totalSoldShares)} szt.`;
+    applyCompactQtyElement(document.getElementById('kpi-sold-shares'), totalSoldShares, ' szt.');
     document.getElementById('kpi-realized-proceeds').textContent = formatUSD(totalProceeds);
     const relFmvEl = document.getElementById('kpi-realized-vs-fmv');
     relFmvEl.textContent = formatSignedUSD(totalRealizedVsFmv);
@@ -351,27 +419,43 @@ function render() {
     document.getElementById('kpi-tax-pln').textContent = formatPLN(totalTaxPln);
 
     // 3. Tabela 1: Otwarte loty
+    const filterAllBtn = document.getElementById('filter-lots-all');
+    const filterProfitBtn = document.getElementById('filter-lots-profit');
+    const filterLossBtn = document.getElementById('filter-lots-loss');
+    if (filterAllBtn) filterAllBtn.textContent = `Wszystkie (${enrichedOpenLots.length})`;
+    if (filterProfitBtn) filterProfitBtn.textContent = `Na plusie (${profitLotsCount})`;
+    if (filterLossBtn) filterLossBtn.textContent = `Na minusie (${lossLotsCount})`;
+
+    const displayedLots = enrichedOpenLots.filter(lot => {
+        if (openLotsFilter === 'profit') return lot.isProfit;
+        if (openLotsFilter === 'loss') return !lot.isProfit;
+        return true;
+    });
+
     const openLotsBody = document.getElementById('table-open-lots');
     const openLotsFoot = document.getElementById('tfoot-open-lots');
     if (enrichedOpenLots.length === 0) {
-        openLotsBody.innerHTML = `<tr><td colspan="9" class="px-5 py-8 text-center text-slate-400">Brak otwartych lotów. Wgraj PDF lub dodaj vesting.</td></tr>`;
+        openLotsBody.innerHTML = `<tr><td colspan="9" class="px-5 py-8 text-center text-slate-500">Brak otwartych lotów. Wgraj PDF lub dodaj vesting.</td></tr>`;
+        openLotsFoot.innerHTML = '';
+    } else if (displayedLots.length === 0) {
+        openLotsBody.innerHTML = `<tr><td colspan="9" class="px-5 py-8 text-center text-slate-500">Brak lotów spełniających wybrany filtr.</td></tr>`;
         openLotsFoot.innerHTML = '';
     } else {
-        openLotsBody.innerHTML = enrichedOpenLots.map(lot => `
-            <tr class="hover:bg-slate-50/80 transition">
-                <td class="px-5 py-3.5 font-medium text-slate-900 whitespace-nowrap tabular-nums">${lot.date}</td>
-                <td class="px-5 py-3.5 text-slate-600">${escapeHtml(lot.desc)}</td>
-                <td class="px-5 py-3.5 text-right text-slate-500 tabular-nums">${formatQty(lot.initialQty)}</td>
-                <td class="px-5 py-3.5 text-right font-semibold text-slate-900 tabular-nums">${formatQty(lot.remainingQty)}</td>
-                <td class="px-5 py-3.5 text-right text-slate-700 tabular-nums">${formatUSD(lot.fmv)}</td>
-                <td class="px-5 py-3.5 text-right font-medium text-slate-900 tabular-nums">${formatUSD(lot.currentVal)}</td>
-                <td class="px-5 py-3.5 text-right font-semibold tabular-nums ${lot.isProfit ? 'text-emerald-600' : 'text-rose-600'}">
+        openLotsBody.innerHTML = displayedLots.map(lot => `
+            <tr class="transition">
+                <td class="font-medium text-slate-900 whitespace-nowrap tabular-nums">${lot.date}</td>
+                <td class="cell-desc text-slate-600" title="${escapeHtml(lot.desc)}">${escapeHtml(lot.desc)}</td>
+                <td class="cell-num text-slate-500">${renderQtyHtml(lot.initialQty)}</td>
+                <td class="cell-num font-semibold text-slate-900">${renderQtyHtml(lot.remainingQty)}</td>
+                <td class="cell-num text-slate-700">${formatUSD(lot.fmv)}</td>
+                <td class="cell-num font-medium text-slate-900">${formatUSD(lot.currentVal)}</td>
+                <td class="cell-num font-semibold ${lot.isProfit ? 'text-emerald-600' : 'text-rose-600'}">
                     ${formatSignedUSD(lot.gainUsd)}
                 </td>
-                <td class="px-5 py-3.5 text-right font-medium tabular-nums ${lot.isProfit ? 'text-emerald-600' : 'text-rose-600'}">
+                <td class="cell-num font-medium ${lot.isProfit ? 'text-emerald-600' : 'text-rose-600'}">
                     ${formatPct(lot.gainPct)}
                 </td>
-                <td class="px-5 py-3.5 text-center whitespace-nowrap">
+                <td class="text-center whitespace-nowrap">
                     <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${lot.isProfit ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}">
                         ${lot.isProfit ? 'Na plusie' : 'Na minusie'}
                     </span>
@@ -379,18 +463,27 @@ function render() {
             </tr>
         `).join('');
 
-        const weightedAvgFmv = totalSharesHeld > 0 ? totalCostBasis / totalSharesHeld : 0;
-        const totalGainPositive = normalizedUnreal >= 0;
+        let footInitial = 0, footRemaining = 0, footCurrentVal = 0, footCostBasis = 0;
+        for (const lot of displayedLots) {
+            footInitial += lot.initialQty;
+            footRemaining += lot.remainingQty;
+            footCurrentVal += lot.currentVal;
+            footCostBasis += lot.costBasis;
+        }
+        const footGainUsd = footCurrentVal - footCostBasis;
+        const footGainPct = footCostBasis > 0 ? (footGainUsd / footCostBasis) * 100 : 0;
+        const weightedAvgFmv = footRemaining > 0 ? footCostBasis / footRemaining : 0;
+        const totalGainPositive = normalizeZero(footGainUsd) >= 0;
         openLotsFoot.innerHTML = `
             <tr>
-                <td colspan="2" class="px-5 py-3 text-slate-700">Razem (${enrichedOpenLots.length} ${pluralizePL(enrichedOpenLots.length, 'lot', 'loty', 'lotów')})</td>
-                <td class="px-5 py-3 text-right text-slate-500 tabular-nums">${formatQty(totalInitialOpenQty)}</td>
-                <td class="px-5 py-3 text-right text-slate-900 tabular-nums">${formatQty(totalSharesHeld)}</td>
-                <td class="px-5 py-3 text-right text-slate-600 tabular-nums" title="Średnia ważona cena FMV">śr. ${formatUSD(weightedAvgFmv)}</td>
-                <td class="px-5 py-3 text-right text-slate-900 tabular-nums">${formatUSD(totalCurrentVal)}</td>
-                <td class="px-5 py-3 text-right tabular-nums ${totalGainPositive ? 'text-emerald-600' : 'text-rose-600'}">${formatSignedUSD(totalUnrealizedUsd)}</td>
-                <td class="px-5 py-3 text-right tabular-nums ${totalGainPositive ? 'text-emerald-600' : 'text-rose-600'}">${formatPct(totalUnrealizedPct)}</td>
-                <td class="px-5 py-3"></td>
+                <td colspan="2" class="text-slate-700">Razem (${displayedLots.length} ${pluralizePL(displayedLots.length, 'lot', 'loty', 'lotów')})</td>
+                <td class="cell-num text-slate-500">${renderQtyHtml(footInitial)}</td>
+                <td class="cell-num text-slate-900">${renderQtyHtml(footRemaining)}</td>
+                <td class="cell-num text-slate-600" title="Średnia ważona cena FMV">śr. ${formatUSD(weightedAvgFmv)}</td>
+                <td class="cell-num text-slate-900">${formatUSD(footCurrentVal)}</td>
+                <td class="cell-num ${totalGainPositive ? 'text-emerald-600' : 'text-rose-600'}">${formatSignedUSD(footGainUsd)}</td>
+                <td class="cell-num ${totalGainPositive ? 'text-emerald-600' : 'text-rose-600'}">${formatPct(footGainPct)}</td>
+                <td></td>
             </tr>
         `;
     }
@@ -399,34 +492,45 @@ function render() {
     const salesBody = document.getElementById('table-sales-history');
     const salesFoot = document.getElementById('tfoot-sales-history');
     if (salesHistory.length === 0) {
-        salesBody.innerHTML = `<tr><td colspan="7" class="px-5 py-8 text-center text-slate-400">Brak zarejestrowanych sprzedaży.</td></tr>`;
+        salesBody.innerHTML = `<tr><td colspan="7" class="px-5 py-8 text-center text-slate-500">Brak zarejestrowanych sprzedaży.</td></tr>`;
         salesFoot.innerHTML = '';
     } else {
         salesBody.innerHTML = salesHistory.map(s => {
-            const lotsSummary = s.consumedLots.length > 0
-                ? s.consumedLots.map(c => `${c.date} (${formatQty(c.qty)})`).join(', ')
-                : 'brak dopasowanych lotów';
+            let lotsSummaryHtml = '';
+            if (s.consumedLots.length === 0) {
+                lotsSummaryHtml = '<div class="text-[11px] text-slate-500 mt-0.5">brak dopasowanych lotów</div>';
+            } else if (s.consumedLots.length <= 2) {
+                const text = s.consumedLots.map(c => `${c.date} (${formatQtyCompact(c.qty)})`).join(', ');
+                lotsSummaryHtml = `<div class="text-[11px] text-slate-500 mt-0.5">${escapeHtml(text)}</div>`;
+            } else {
+                const firstDate = s.consumedLots[0].date;
+                const lastDate = s.consumedLots[s.consumedLots.length - 1].date;
+                const detailsItems = s.consumedLots.map(c =>
+                    `<div>${escapeHtml(c.date)}: ${renderQtyHtml(c.qty, ' szt.')} @ ${formatUSD(c.fmv)}</div>`
+                ).join('');
+                lotsSummaryHtml = `<details class="lots-details"><summary>Zdjęto ${s.consumedLots.length} lotów (${firstDate} – ${lastDate}) ▾</summary><div class="lots-details-list tabular-nums">${detailsItems}</div></details>`;
+            }
             const unmatchedBadge = s.unmatchedQty > 0
-                ? `<span class="mt-1 inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-700 border border-amber-200">brak pokrycia: ${formatQty(s.unmatchedQty)} szt.</span>`
+                ? `<span class="mt-1 inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-700 border border-amber-200">brak pokrycia: ${renderQtyHtml(s.unmatchedQty, ' szt.')}</span>`
                 : '';
             return `
-                <tr class="hover:bg-slate-50/80 transition">
-                    <td class="px-5 py-3.5 font-medium text-slate-900 whitespace-nowrap tabular-nums">
+                <tr class="transition">
+                    <td class="font-medium text-slate-900 whitespace-nowrap tabular-nums">
                         <div>${s.date}</div>
                         ${unmatchedBadge}
                     </td>
-                    <td class="px-5 py-3.5 text-right font-semibold text-slate-900 tabular-nums">${formatQty(s.qty)}</td>
-                    <td class="px-5 py-3.5 text-right text-slate-700 tabular-nums">${formatUSD(s.salePrice)}</td>
-                    <td class="px-5 py-3.5 text-right font-semibold text-slate-900 tabular-nums">${formatUSD(s.proceeds)}</td>
-                    <td class="px-5 py-3.5 text-right whitespace-nowrap tabular-nums">
+                    <td class="cell-num font-semibold text-slate-900">${renderQtyHtml(s.qty)}</td>
+                    <td class="cell-num text-slate-700">${formatUSD(s.salePrice)}</td>
+                    <td class="cell-num font-semibold text-slate-900">${formatUSD(s.proceeds)}</td>
+                    <td class="cell-num whitespace-nowrap">
                         <span class="font-semibold text-slate-900">${formatUSD(s.taxUsd)}</span>
                         <span class="text-xs text-slate-500 block">${formatPLN(s.taxPln)}</span>
                     </td>
-                    <td class="px-5 py-3.5 text-right text-slate-600 tabular-nums">
+                    <td class="cell-num text-slate-600">
                         <div>${s.matchedQty > 0 ? formatUSD(s.avgFmv) : '—'}</div>
-                        <div class="text-[11px] text-slate-400">${escapeHtml(lotsSummary)}</div>
+                        ${lotsSummaryHtml}
                     </td>
-                    <td class="px-5 py-3.5 text-right font-semibold tabular-nums ${normalizeZero(s.gainVsFmv) >= 0 ? 'text-emerald-600' : 'text-rose-600'}">
+                    <td class="cell-num font-semibold ${normalizeZero(s.gainVsFmv) >= 0 ? 'text-emerald-600' : 'text-rose-600'}">
                         ${formatSignedUSD(s.gainVsFmv)}
                     </td>
                 </tr>
@@ -438,16 +542,16 @@ function render() {
         const totalRealizedPositive = normalizeZero(totalRealizedVsFmv) >= 0;
         salesFoot.innerHTML = `
             <tr>
-                <td class="px-5 py-3 text-slate-700">Razem (${salesHistory.length})</td>
-                <td class="px-5 py-3 text-right text-slate-900 tabular-nums">${formatQty(totalSoldShares)}</td>
-                <td class="px-5 py-3 text-right text-slate-600 tabular-nums">śr. ${formatUSD(avgSalePrice)}</td>
-                <td class="px-5 py-3 text-right text-slate-900 tabular-nums">${formatUSD(totalProceeds)}</td>
-                <td class="px-5 py-3 text-right whitespace-nowrap tabular-nums">
+                <td class="text-slate-700">Razem (${salesHistory.length})</td>
+                <td class="cell-num text-slate-900">${renderQtyHtml(totalSoldShares)}</td>
+                <td class="cell-num text-slate-600">śr. ${formatUSD(avgSalePrice)}</td>
+                <td class="cell-num text-slate-900">${formatUSD(totalProceeds)}</td>
+                <td class="cell-num whitespace-nowrap">
                     <span class="text-slate-900">${formatUSD(totalTaxUsd)}</span>
                     <span class="text-xs font-medium text-slate-500 block">${formatPLN(totalTaxPln)}</span>
                 </td>
-                <td class="px-5 py-3 text-right text-slate-600 tabular-nums">${totalMatchedQty > 0 ? 'śr. ' + formatUSD(avgMatchedFmv) : '—'}</td>
-                <td class="px-5 py-3 text-right tabular-nums ${totalRealizedPositive ? 'text-emerald-600' : 'text-rose-600'}">${formatSignedUSD(totalRealizedVsFmv)}</td>
+                <td class="cell-num text-slate-600">${totalMatchedQty > 0 ? 'śr. ' + formatUSD(avgMatchedFmv) : '—'}</td>
+                <td class="cell-num ${totalRealizedPositive ? 'text-emerald-600' : 'text-rose-600'}">${formatSignedUSD(totalRealizedVsFmv)}</td>
             </tr>
         `;
     }
@@ -455,23 +559,36 @@ function render() {
     // 5. Tabela 3: Wszystkie transakcje
     document.getElementById('total-tx-count').textContent =
         `${sortedTransactions.length} ${pluralizePL(sortedTransactions.length, 'wpis', 'wpisy', 'wpisów')}`;
+
+    const needle = txSearchQuery.trim().toLowerCase();
+    const filteredTx = sortedTransactions.filter(tx => {
+        if (txTypeFilter !== 'all' && tx.type !== txTypeFilter) return false;
+        if (needle) {
+            const hay = `${tx.date} ${tx.type} ${tx.desc || ''}`.toLowerCase();
+            if (!hay.includes(needle)) return false;
+        }
+        return true;
+    });
+
     const allTxBody = document.getElementById('table-all-tx');
     if (sortedTransactions.length === 0) {
-        allTxBody.innerHTML = `<tr><td colspan="7" class="px-5 py-8 text-center text-slate-400">Lista transakcji jest pusta.</td></tr>`;
+        allTxBody.innerHTML = `<tr><td colspan="7" class="px-5 py-8 text-center text-slate-500">Lista transakcji jest pusta.</td></tr>`;
+    } else if (filteredTx.length === 0) {
+        allTxBody.innerHTML = `<tr><td colspan="7" class="px-5 py-8 text-center text-slate-500">Brak transakcji pasujących do filtra.</td></tr>`;
     } else {
-        allTxBody.innerHTML = sortedTransactions.map(tx => `
-            <tr class="hover:bg-slate-50/80 transition">
-                <td class="px-5 py-3 font-medium text-slate-900 whitespace-nowrap tabular-nums">${tx.date}</td>
-                <td class="px-5 py-3">
+        allTxBody.innerHTML = filteredTx.map(tx => `
+            <tr class="transition">
+                <td class="font-medium text-slate-900 whitespace-nowrap tabular-nums">${tx.date}</td>
+                <td>
                     <span class="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold ${tx.type === 'VEST' ? 'bg-blue-50 text-blue-700' : 'bg-purple-50 text-purple-700'}">
                         ${tx.type === 'VEST' ? 'Vesting' : 'Sprzedaż'}
                     </span>
                 </td>
-                <td class="px-5 py-3 text-slate-600">${escapeHtml(tx.desc || '-')}</td>
-                <td class="px-5 py-3 text-right font-medium text-slate-900 tabular-nums">${formatQty(tx.qty)}</td>
-                <td class="px-5 py-3 text-right text-slate-700 tabular-nums">${formatUSD(tx.price)}</td>
-                <td class="px-5 py-3 text-right font-medium text-slate-900 tabular-nums">${formatUSD(tx.qty * tx.price)}</td>
-                <td class="px-5 py-3 text-center">
+                <td class="cell-desc text-slate-600" title="${escapeHtml(tx.desc || '-')}">${escapeHtml(tx.desc || '-')}</td>
+                <td class="cell-num font-medium text-slate-900">${formatQty(tx.qty)}</td>
+                <td class="cell-num text-slate-700">${formatUSD(tx.price)}</td>
+                <td class="cell-num font-medium text-slate-900">${formatUSD(tx.qty * tx.price)}</td>
+                <td class="text-center whitespace-nowrap">
                     <button type="button" data-delete-id="${escapeHtml(tx.id)}" class="text-xs font-medium text-rose-600 hover:text-rose-800 hover:underline">
                         Usuń
                     </button>
@@ -480,30 +597,108 @@ function render() {
         `).join('');
     }
 
-    // 6. Wykres Chart.js
+    // 6. Podsumowanie wykresu i Chart.js
+    const chartSummaryEl = document.getElementById('chart-summary');
+    if (chartSummaryEl) {
+        if (enrichedOpenLots.length === 0) {
+            chartSummaryEl.textContent = 'Porównanie aktualnej ceny akcji z ceną vestingu (FMV) dla każdej pozostałej partii';
+        } else {
+            chartSummaryEl.textContent = `${enrichedOpenLots.length} ${pluralizePL(enrichedOpenLots.length, 'otwarty lot', 'otwarte loty', 'otwartych lotów')} · ${profitLotsCount} na plusie · ${lossLotsCount} na minusie`;
+        }
+    }
     renderChart(enrichedOpenLots, currentPrice);
+}
+
+function buildChartSeries(openLots, mode = 'lots') {
+    if (!Array.isArray(openLots) || openLots.length === 0) {
+        return { labels: ['Brak danych'], data: [0], items: [] };
+    }
+
+    let items;
+    if (mode === 'quarters' || mode === 'years') {
+        const groups = new Map();
+        for (const lot of openLots) {
+            const year = String(lot.date || '').slice(0, 4);
+            const month = parseInt(String(lot.date || '').slice(5, 7), 10) || 1;
+            const key = mode === 'quarters' ? `${year} Q${Math.floor((month - 1) / 3) + 1}` : year;
+            if (!groups.has(key)) {
+                groups.set(key, {
+                    label: key,
+                    remainingQty: 0,
+                    costBasis: 0,
+                    currentVal: 0,
+                    gainUsd: 0,
+                    lotCount: 0
+                });
+            }
+            const g = groups.get(key);
+            g.remainingQty += lot.remainingQty;
+            g.costBasis += lot.costBasis;
+            g.currentVal += lot.currentVal;
+            g.gainUsd += lot.gainUsd;
+            g.lotCount += 1;
+        }
+        items = Array.from(groups.values()).map(g => ({
+            ...g,
+            title: `${g.label} (${g.lotCount} ${pluralizePL(g.lotCount, 'lot', 'loty', 'lotów')})`,
+            gainPct: g.costBasis > 0 ? (g.gainUsd / g.costBasis) * 100 : 0,
+            isProfit: g.gainUsd >= -1e-6
+        }));
+    } else {
+        items = openLots.map(l => ({
+            label: l.date,
+            title: `${l.date} • ${l.desc}`,
+            remainingQty: l.remainingQty,
+            costBasis: l.costBasis,
+            currentVal: l.currentVal,
+            gainUsd: l.gainUsd,
+            gainPct: l.gainPct,
+            isProfit: l.isProfit,
+            lotCount: 1
+        }));
+    }
+
+    return {
+        labels: items.map(i => i.label),
+        data: items.map(i => Number(i.gainUsd.toFixed(2))),
+        items
+    };
 }
 
 function renderChart(openLots, currentPrice) {
     const canvas = document.getElementById('lots-chart');
     if (!canvas || typeof Chart === 'undefined') return;
     const ctx = canvas.getContext('2d');
-    currentLotsForChart = openLots;
 
-    const labels = openLots.length ? openLots.map(l => `${l.date} (${formatQty(l.remainingQty)} szt.)`) : ['Brak danych'];
-    const data = openLots.length ? openLots.map(l => Number(l.gainUsd.toFixed(2))) : [0];
-    const bgColors = openLots.length
-        ? openLots.map(l => l.isProfit ? 'rgba(16, 185, 129, 0.85)' : 'rgba(244, 63, 94, 0.85)')
+    const series = buildChartSeries(openLots, chartGroupMode);
+    currentLotsForChart = series.items;
+
+    const isDense = series.items.length > 20;
+    const bgColors = series.items.length
+        ? series.items.map(i => i.isProfit ? 'rgba(16, 185, 129, 0.88)' : 'rgba(244, 63, 94, 0.88)')
         : ['rgba(203, 213, 225, 0.5)'];
-    const borderColors = openLots.length
-        ? openLots.map(l => l.isProfit ? 'rgb(5, 150, 105)' : 'rgb(225, 29, 72)')
-        : ['rgb(148, 163, 184)'];
+    const hoverBgColors = series.items.length
+        ? series.items.map(i => i.isProfit ? 'rgba(5, 150, 105, 1)' : 'rgba(225, 29, 72, 1)')
+        : ['rgba(203, 213, 225, 0.7)'];
+    const borderRadius = isDense ? 3 : 6;
+    const maxBarThickness = isDense ? 24 : 48;
+
+    const xTickCallback = function(value) {
+        const raw = this.getLabelForValue(value);
+        if (chartGroupMode === 'lots' && currentLotsForChart.length > 14 && typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+            return raw.slice(0, 7);
+        }
+        return raw;
+    };
 
     if (chartInstance) {
-        chartInstance.data.labels = labels;
-        chartInstance.data.datasets[0].data = data;
+        chartInstance.data.labels = series.labels;
+        chartInstance.data.datasets[0].data = series.data;
         chartInstance.data.datasets[0].backgroundColor = bgColors;
-        chartInstance.data.datasets[0].borderColor = borderColors;
+        chartInstance.data.datasets[0].hoverBackgroundColor = hoverBgColors;
+        chartInstance.data.datasets[0].borderRadius = borderRadius;
+        chartInstance.data.datasets[0].maxBarThickness = maxBarThickness;
+        chartInstance.options.scales.x.ticks.callback = xTickCallback;
         chartInstance.update('none');
         return;
     }
@@ -511,15 +706,15 @@ function renderChart(openLots, currentPrice) {
     chartInstance = new Chart(ctx, {
         type: 'bar',
         data: {
-            labels,
+            labels: series.labels,
             datasets: [{
                 label: 'Zysk / Strata (USD)',
-                data,
+                data: series.data,
                 backgroundColor: bgColors,
-                borderColor: borderColors,
-                borderWidth: 1,
-                borderRadius: 6,
-                maxBarThickness: 48
+                hoverBackgroundColor: hoverBgColors,
+                borderWidth: 0,
+                borderRadius,
+                maxBarThickness
             }]
         },
         options: {
@@ -528,20 +723,27 @@ function renderChart(openLots, currentPrice) {
             plugins: {
                 legend: { display: false },
                 tooltip: {
+                    backgroundColor: 'rgba(15, 23, 42, 0.94)',
+                    padding: 12,
+                    cornerRadius: 10,
+                    displayColors: false,
                     callbacks: {
                         title: function(items) {
                             if (!items.length) return '';
-                            const lot = currentLotsForChart[items[0].dataIndex];
-                            if (!lot) return items[0].label;
-                            return `${lot.date} • ${lot.desc}`;
+                            const item = currentLotsForChart[items[0].dataIndex];
+                            return item ? item.title : items[0].label;
                         },
                         label: function(context) {
-                            const lot = currentLotsForChart[context.dataIndex];
-                            if (!lot) return 'Brak otwartych lotów';
+                            const item = currentLotsForChart[context.dataIndex];
+                            if (!item) return 'Brak otwartych lotów';
+                            const avgFmv = item.remainingQty > 0 ? item.costBasis / item.remainingQty : 0;
+                            const rate = state.usdPlnRate || 0;
+                            const fmvLabel = item.lotCount > 1 ? 'Śr. FMV' : 'FMV';
                             return [
-                                `Ilość: ${formatQty(lot.remainingQty)} szt.`,
-                                `FMV → Teraz: ${formatUSD(lot.fmv)} → ${formatUSD(state.currentPrice || 0)}`,
-                                `Wynik: ${formatSignedUSD(lot.gainUsd)} (${formatPct(lot.gainPct)})`
+                                `Ilość: ${formatQty(item.remainingQty)} szt.`,
+                                `${fmvLabel} → Teraz: ${formatUSD(avgFmv)} → ${formatUSD(state.currentPrice || 0)}`,
+                                `Wynik: ${formatSignedUSD(item.gainUsd)} (${formatPct(item.gainPct)})`,
+                                `W PLN: ${formatSignedPLN(item.gainUsd * rate)}`
                             ];
                         }
                     }
@@ -554,14 +756,22 @@ function renderChart(openLots, currentPrice) {
                         lineWidth: (context) => (context.tick && context.tick.value === 0 ? 1.5 : 1)
                     },
                     ticks: {
+                        color: '#64748b',
                         font: { family: "'Inter', system-ui, -apple-system, sans-serif", size: 11 },
-                        callback: value => '$' + value
+                        callback: value => formatCompactAxisUSD(value)
                     }
                 },
                 x: {
                     grid: { display: false },
                     ticks: {
-                        font: { family: "'Inter', system-ui, -apple-system, sans-serif", size: 11 }
+                        color: '#64748b',
+                        font: { family: "'Inter', system-ui, -apple-system, sans-serif", size: 11 },
+                        autoSkip: true,
+                        autoSkipPadding: 14,
+                        maxTicksLimit: 10,
+                        maxRotation: 0,
+                        minRotation: 0,
+                        callback: xTickCallback
                     }
                 }
             }
@@ -1165,6 +1375,44 @@ if (typeof document !== 'undefined') {
                 document.getElementById('tab-csv').classList.toggle('hidden', target !== 'csv');
             });
         });
+
+        // Grupowanie wykresu (Loty / Kwartały / Lata)
+        document.querySelectorAll('[data-chart-mode]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('[data-chart-mode]').forEach(b => b.classList.remove('is-active'));
+                btn.classList.add('is-active');
+                chartGroupMode = btn.dataset.chartMode || 'lots';
+                render();
+            });
+        });
+
+        // Filtr otwartych lotów
+        document.querySelectorAll('[data-lot-filter]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('[data-lot-filter]').forEach(b => b.classList.remove('is-active'));
+                btn.classList.add('is-active');
+                openLotsFilter = btn.dataset.lotFilter || 'all';
+                render();
+            });
+        });
+
+        // Filtr i wyszukiwarka wszystkich transakcji
+        document.querySelectorAll('[data-tx-filter]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('[data-tx-filter]').forEach(b => b.classList.remove('is-active'));
+                btn.classList.add('is-active');
+                txTypeFilter = btn.dataset.txFilter || 'all';
+                render();
+            });
+        });
+
+        const txSearchInput = document.getElementById('tx-search');
+        if (txSearchInput) {
+            txSearchInput.addEventListener('input', (e) => {
+                txSearchQuery = e.target.value || '';
+                render();
+            });
+        }
 
         // Import PDF (kliknięcie + drag & drop)
         const pdfInput = document.getElementById('pdf-file-input');
