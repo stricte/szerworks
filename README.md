@@ -68,6 +68,17 @@ Release Price: $100.00 USD
 Number of Restricted Awards Disbursed: 25
 ```
 
+## Testy
+
+Repozytorium zawiera zestaw testów automatycznych opartych o wbudowany runner Node.js (`node:test`) oraz zanonimizowany, 4-kolumnowy plik testowy PDF odzwierciedlający strukturę raportów *Share Units - Release* i *Sale* z Shareworks:
+
+```bash
+node --test
+```
+
+- [`tests/app.test.mjs`](tests/app.test.mjs) — testy parsera binarnego PDF (przez lokalną bibliotekę `PDF.js`), rekonstrukcji wierszy tabel 4-kolumnowych, deduplikacji do 6 miejsc po przecinku, silnika FIFO, eksportu/importu CSV oraz polityki CSP/offline.
+- [`tests/fixtures/shareworks_release_table.pdf`](tests/fixtures/shareworks_release_table.pdf) — fikcyjny plik testowy PDF (można go też wgrać bezpośrednio w przeglądarce w zakładce **Import PDF**), generowany skryptem [`tests/generate-fixture-pdf.mjs`](tests/generate-fixture-pdf.mjs).
+
 ## Zastrzeżenie
 
 Narzędzie ma charakter wyłącznie pomocniczy/informacyjny i nie stanowi porady podatkowej ani finansowej.
