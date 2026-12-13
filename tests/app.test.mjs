@@ -551,3 +551,53 @@ test('simulates and optimizes FIFO sales for max gain, hurdle thresholds, interm
     approx(res.curve[4].y, 825);
 });
 
+test('calculates gross and post-tax 19% profit-only extraction (skim) share counts', () => {
+    const ctx = loadAppContext();
+    const res = ctx.runJson(`(() => {
+        const lots = [
+            { id: 'p1', date: '2025-01-01', desc: 'G1', remainingQty: 100, fmv: 80 },
+            { id: 'p2', date: '2025-06-01', desc: 'G2', remainingQty: 50, fmv: 140 }
+        ];
+        const extremeLots = [
+            { id: 'x1', date: '2022-01-01', desc: '10X', remainingQty: 10, fmv: 10 }
+        ];
+        const underwaterLots = [
+            { id: 'u1', date: '2026-01-01', desc: 'LOW', remainingQty: 20, fmv: 150 }
+        ];
+        return {
+            gross: calculateProfitSkimSale(lots, 120, 'gross', 4.0),
+            net: calculateProfitSkimSale(lots, 120, 'net', 4.0),
+            extremeGross: calculateProfitSkimSale(extremeLots, 100, 'gross', 4.0),
+            extremeNet: calculateProfitSkimSale(extremeLots, 100, 'net', 4.0),
+            underwaterGross: calculateProfitSkimSale(underwaterLots, 100, 'gross', 4.0),
+            underwaterNet: calculateProfitSkimSale(underwaterLots, 100, 'net', 4.0)
+        };
+    })()`);
+
+    assert.equal(res.gross.available, true);
+    assert.equal(res.gross.cappedAtTotal, false);
+    approx(res.gross.unrealizedGainUsd, 3000);
+    approx(res.gross.soldQty, 25);
+    approx(res.gross.proceeds, 3000);
+    approx(res.gross.remainingValueUsd, 15000);
+
+    assert.equal(res.net.available, true);
+    assert.equal(res.net.cappedAtTotal, false);
+    approx(res.net.soldQty, 3000 / (0.81 * 120));
+    approx(res.net.netProceedsUsd, 3000);
+    approx(res.net.netProceedsPln, 12000);
+
+    assert.equal(res.extremeGross.cappedAtTotal, false);
+    approx(res.extremeGross.soldQty, 9);
+    assert.equal(res.extremeNet.available, true);
+    assert.equal(res.extremeNet.cappedAtTotal, true);
+    approx(res.extremeNet.soldQty, 10);
+    approx(res.extremeNet.netProceedsUsd, 810);
+
+    assert.equal(res.underwaterGross.available, false);
+    approx(res.underwaterGross.soldQty, 0);
+    assert.equal(res.underwaterNet.available, false);
+    approx(res.underwaterNet.soldQty, 0);
+});
+
+

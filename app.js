@@ -484,6 +484,47 @@ function findOptimalFifoSale(openLots, currentPrice, minGainPct = 0, usdPlnRate 
     };
 }
 
+function calculateProfitSkimSale(openLots, currentPrice, variant = 'gross', usdPlnRate = 0) {
+    const lots = Array.isArray(openLots) ? openLots : [];
+    const price = Number.isFinite(currentPrice) ? Math.max(0, currentPrice) : 0;
+    const mode = variant === 'net' ? 'net' : 'gross';
+
+    let totalSharesHeld = 0;
+    let totalCostBasis = 0;
+    for (const lot of lots) {
+        const lotQty = Math.max(0, Number(lot.remainingQty) || 0);
+        if (lotQty <= 1e-9) continue;
+        const fmv = Math.max(0, Number(lot.fmv) || 0);
+        totalSharesHeld += lotQty;
+        totalCostBasis += lotQty * fmv;
+    }
+
+    const totalCurrentVal = totalSharesHeld * price;
+    const unrealizedGainUsd = totalCurrentVal - totalCostBasis;
+    const available = price > 1e-9 && totalSharesHeld > 1e-9 && unrealizedGainUsd > 1e-6;
+
+    let rawTargetQty = 0;
+    let targetQty = 0;
+    let cappedAtTotal = false;
+
+    if (available) {
+        rawTargetQty = mode === 'net'
+            ? unrealizedGainUsd / (0.81 * price)
+            : unrealizedGainUsd / price;
+        cappedAtTotal = rawTargetQty > totalSharesHeld + 1e-6;
+        targetQty = Math.min(totalSharesHeld, rawTargetQty);
+    }
+
+    return {
+        variant: mode,
+        available,
+        cappedAtTotal,
+        unrealizedGainUsd,
+        totalCostBasis,
+        ...simulateFifoSale(lots, targetQty, price, usdPlnRate)
+    };
+}
+
 function buildFifoCurvePoints(openLots, currentPrice, usdPlnRate = 0) {
     const lots = Array.isArray(openLots) ? openLots : [];
     const price = Number.isFinite(currentPrice) ? Math.max(0, currentPrice) : 0;
@@ -654,10 +695,16 @@ function render() {
 
     // 2b. Obliczenia Planera sprzedaży w okienku (FIFO)
     const peakSale = findOptimalFifoSale(enrichedOpenLots, currentPrice, 0, usdPlnRate);
+    const skimGross = calculateProfitSkimSale(enrichedOpenLots, currentPrice, 'gross', usdPlnRate);
+    const skimNet = calculateProfitSkimSale(enrichedOpenLots, currentPrice, 'net', usdPlnRate);
     let simQty = 0;
     if (enrichedOpenLots.length > 0) {
         if (simMode === 'optimal') {
             simQty = findOptimalFifoSale(enrichedOpenLots, currentPrice, simThresholdPct, usdPlnRate).soldQty;
+        } else if (simMode === 'skim-gross') {
+            simQty = skimGross.soldQty;
+        } else if (simMode === 'skim-net') {
+            simQty = skimNet.soldQty;
         } else {
             simQty = Math.max(0, Math.min(simManualQty, totalSharesHeld));
             simManualQty = simQty;
@@ -863,7 +910,7 @@ function render() {
         }
     }
     renderChart(enrichedOpenLots, currentPrice);
-    renderSalePlanner(enrichedOpenLots, currentPrice, usdPlnRate, peakSale, simResult);
+    renderSalePlanner(enrichedOpenLots, currentPrice, usdPlnRate, peakSale, simResult, skimGross, skimNet);
 }
 
 function buildChartSeries(openLots, mode = 'lots') {
@@ -1036,7 +1083,7 @@ function renderChart(openLots, currentPrice) {
     });
 }
 
-function renderSalePlanner(openLots, currentPrice, usdPlnRate, peakSale, simResult) {
+function renderSalePlanner(openLots, currentPrice, usdPlnRate, peakSale, simResult, skimGross, skimNet) {
     const section = document.getElementById('section-sale-planner');
     if (!section) return;
 
@@ -1052,6 +1099,12 @@ function renderSalePlanner(openLots, currentPrice, usdPlnRate, peakSale, simResu
         const presetVal = Number(btn.dataset.simPreset);
         const active = simMode === 'optimal' && Math.abs(simThresholdPct - presetVal) < 1e-9;
         btn.classList.toggle('is-active', active);
+    });
+
+    document.querySelectorAll('[data-sim-skim]').forEach(btn => {
+        const active = simMode === ('skim-' + btn.dataset.simSkim);
+        btn.classList.toggle('is-active', active);
+        btn.disabled = openLots.length === 0;
     });
 
     const thresholdInput = document.getElementById('sim-threshold-input');
@@ -1095,6 +1148,30 @@ function renderSalePlanner(openLots, currentPrice, usdPlnRate, peakSale, simResu
         if (openLots.length === 0) {
             calloutEl.className = 'sim-callout';
             calloutEl.innerHTML = 'Brak otwartych lotów do analizy. Dodaj transakcje powyżej, aby zobaczyć optymalną sprzedaż FIFO.';
+        } else if (simMode === 'skim-gross' || simMode === 'skim-net') {
+            const activeSkim = simMode === 'skim-net' ? skimNet : skimGross;
+            if (!activeSkim || !activeSkim.available) {
+                const jumpBtn = peakSale.soldQty > 1e-6
+                    ? `<div><button type="button" data-sim-preset-jump="0" class="sim-inline-btn">Pokaż maks. zysk → ${escapeHtml(formatQtyCompact(peakSale.soldQty))} szt.</button></div>`
+                    : '';
+                calloutEl.className = 'sim-callout';
+                calloutEl.innerHTML = `Łączny wynik otwartych akcji (<em>Wynik otwartych</em>) wynosi obecnie <strong>${escapeHtml(formatSignedUSD(activeSkim ? activeSkim.unrealizedGainUsd : 0))}</strong> — brak dodatniego zysku całkowitego do wyjęcia.${jumpBtn}`;
+            } else if (simMode === 'skim-net' && activeSkim.cappedAtTotal) {
+                calloutEl.className = 'sim-callout sim-callout--info';
+                calloutEl.innerHTML = `<strong>Wyjęcie samego zysku (netto po 19%):</strong> po podatku 19% nawet sprzedaż 100% posiadanych akcji (${renderQtyHtml(activeSkim.soldQty, ' szt.')}) daje <strong>${escapeHtml(formatUSD(activeSkim.netProceedsUsd))}</strong> (${escapeHtml(formatPLN(activeSkim.netProceedsPln))}) na rękę przy wypracowanym wyniku <strong>${escapeHtml(formatUSD(activeSkim.unrealizedGainUsd))}</strong>.`;
+            } else if (simResult.trailingLossQty > 1e-6) {
+                const jumpBtn = Math.abs(peakSale.soldQty - simResult.soldQty) > 1e-6
+                    ? `<div><button type="button" data-sim-jump-qty="${peakSale.soldQty}" class="sim-inline-btn">Ustaw maks. zysk → ${escapeHtml(formatQtyCompact(peakSale.soldQty))} szt.</button></div>`
+                    : '';
+                calloutEl.className = 'sim-callout sim-callout--warn';
+                calloutEl.innerHTML = `<strong>Uwaga na końcowe loty pod wodą:</strong> ostatnie ${renderQtyHtml(simResult.trailingLossQty, ' szt.')} w tej symulacji przynosi stratę <strong>-${escapeHtml(formatUSD(simResult.trailingLossUsd))}</strong> względem FMV i obniża łączny zysk.${jumpBtn}`;
+            } else if (simMode === 'skim-gross') {
+                calloutEl.className = 'sim-callout sim-callout--profit';
+                calloutEl.innerHTML = `<strong>Wyjęcie samego zysku (brutto):</strong> sprzedaj <strong>${renderQtyHtml(simResult.soldQty, ' szt.')}</strong> (przychód <strong>${escapeHtml(formatUSD(simResult.proceeds))}</strong> = Wynik otwartych), a w akcjach zostanie dokładnie <strong>${escapeHtml(formatUSD(simResult.remainingValueUsd))}</strong> (równowartość Kosztu FMV). Na rękę po 19% otrzymasz ok. <strong>${escapeHtml(formatPLN(simResult.netProceedsPln))}</strong>.`;
+            } else {
+                calloutEl.className = 'sim-callout sim-callout--profit';
+                calloutEl.innerHTML = `<strong>Wyjęcie samego zysku (netto po 19%):</strong> sprzedaj <strong>${renderQtyHtml(simResult.soldQty, ' szt.')}</strong> — po zapłaceniu 19% podatku (<strong>${escapeHtml(formatUSD(simResult.taxUsd))}</strong>) na rękę zostanie dokładnie <strong>${escapeHtml(formatUSD(simResult.netProceedsUsd))}</strong> (<strong>${escapeHtml(formatPLN(simResult.netProceedsPln))}</strong>), czyli pełny wypracowany zysk otwartego portfela. W akcjach zostanie <strong>${escapeHtml(formatUSD(simResult.remainingValueUsd))}</strong>.`;
+            }
         } else if (simResult.trailingLossQty > 1e-6) {
             const jumpBtn = Math.abs(peakSale.soldQty - simResult.soldQty) > 1e-6
                 ? `<div><button type="button" data-sim-jump-qty="${peakSale.soldQty}" class="sim-inline-btn">Ustaw maks. zysk → ${escapeHtml(formatQtyCompact(peakSale.soldQty))} szt.</button></div>`
@@ -1171,7 +1248,7 @@ function renderSalePlanner(openLots, currentPrice, usdPlnRate, peakSale, simResu
             thresholds.push(simThresholdPct);
             thresholds.sort((a, b) => a - b);
         }
-        tbody.innerHTML = thresholds.map(t => {
+        const thresholdRows = thresholds.map(t => {
             const opt = findOptimalFifoSale(openLots, currentPrice, t, usdPlnRate);
             const isSelected = simMode === 'optimal' && Math.abs(simThresholdPct - t) < 1e-9;
             const label = t === 0 ? 'Maks. zysk (> 0%)' : `≥ +${formatNumberPL(t, 2, 0)}%`;
@@ -1186,7 +1263,30 @@ function renderSalePlanner(openLots, currentPrice, usdPlnRate, peakSale, simResu
                     <td class="cell-num font-medium text-slate-800">${opt.soldQty > 1e-9 ? formatPLN(opt.netProceedsPln) : '—'}</td>
                 </tr>
             `;
-        }).join('');
+        });
+
+        const skimSpecs = [
+            { key: 'gross', label: 'Tylko zysk (brutto)', res: skimGross, divider: true },
+            { key: 'net', label: 'Tylko zysk (netto po 19%)', res: skimNet, divider: false }
+        ];
+        const skimRows = skimSpecs.map(({ key, label, res, divider }) => {
+            const active = simMode === ('skim-' + key);
+            const available = res && res.available && res.soldQty > 1e-9;
+            const gainCls = available ? (normalizeZero(res.gainUsd) >= 0 ? 'text-emerald-600' : 'text-rose-600') : 'text-slate-400';
+            const cls = [active ? 'is-selected' : '', divider ? 'sim-matrix-divider' : ''].filter(Boolean).join(' ');
+            return `
+                <tr data-sim-row-skim="${key}" class="${cls}" title="Kliknij, aby wyliczyć wariant: ${escapeHtml(label)}">
+                    <td>${escapeHtml(label)}</td>
+                    <td class="cell-num font-semibold text-slate-900">${available ? renderQtyHtml(res.soldQty, ' szt.') : '0 szt.'}</td>
+                    <td class="cell-num text-slate-600">${available ? res.consumedLots.length : 0}</td>
+                    <td class="cell-num font-semibold ${gainCls}">${available ? formatSignedUSD(res.gainUsd) : '—'}</td>
+                    <td class="cell-num ${gainCls}">${available ? formatPct(res.gainPct) : '—'}</td>
+                    <td class="cell-num font-medium text-slate-800">${available ? formatPLN(res.netProceedsPln) : '—'}</td>
+                </tr>
+            `;
+        });
+
+        tbody.innerHTML = thresholdRows.concat(skimRows).join('');
     }
 
     renderSimCurveChart(openLots, currentPrice, usdPlnRate, peakSale, simResult);
@@ -1211,6 +1311,7 @@ function renderSimCurveChart(openLots, currentPrice, usdPlnRate, peakSale, simRe
     const pointRadius = points.length <= 30 ? 3 : 0;
 
     if (simCurveChartInstance) {
+        simCurveChartInstance.stop();
         simCurveChartInstance.data.datasets[0].data = curveData;
         simCurveChartInstance.data.datasets[0].pointRadius = pointRadius;
         simCurveChartInstance.data.datasets[1].data = peakData;
@@ -1275,6 +1376,7 @@ function renderSimCurveChart(openLots, currentPrice, usdPlnRate, peakSale, simRe
         options: {
             responsive: true,
             maintainAspectRatio: false,
+            animation: false,
             interaction: {
                 mode: 'nearest',
                 axis: 'x',
@@ -2040,9 +2142,22 @@ if (typeof document !== 'undefined') {
             });
         });
 
+        document.querySelectorAll('[data-sim-skim]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                simMode = 'skim-' + (btn.dataset.simSkim === 'net' ? 'net' : 'gross');
+                render();
+            });
+        });
+
         const simMatrixBody = document.getElementById('table-sim-thresholds');
         if (simMatrixBody) {
             simMatrixBody.addEventListener('click', (e) => {
+                const skimRow = e.target.closest('tr[data-sim-row-skim]');
+                if (skimRow) {
+                    simMode = 'skim-' + (skimRow.dataset.simRowSkim === 'net' ? 'net' : 'gross');
+                    render();
+                    return;
+                }
                 const row = e.target.closest('tr[data-sim-row-threshold]');
                 if (!row) return;
                 simMode = 'optimal';

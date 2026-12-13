@@ -88,3 +88,10 @@
 .row-sim-partial{background-color:rgba(239,246,255,.65)!important}
 .sim-lot-tag{display:inline-flex;align-items:center;margin-left:.4rem;padding:.05rem .4rem;border-radius:9999px;font-size:10px;font-weight:600;background:#d1fae5;color:#065f46;vertical-align:middle}
 .sim-lot-tag--partial{background:#dbeafe;color:#1e40af}
+.sim-skim-row{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem;padding-top:.55rem;border-top:1px solid #e2e8f0}
+.sim-skim-label{font-size:11px;font-weight:600;color:#64748b;margin-right:.15rem;white-space:nowrap}
+.sim-skim-btn{padding:.3rem .65rem;font-size:11.5px;font-weight:600;color:#334155;background:#fff;border:1px solid #cbd5e1;border-radius:.55rem;transition:background-color .15s,border-color .15s,color .15s;white-space:nowrap}
+.sim-skim-btn:hover{background:#f1f5f9;border-color:#94a3b8;color:#0f172a}
+.sim-skim-btn.is-active{background:#0f172a;border-color:#0f172a;color:#fff}
+.sim-skim-btn:disabled{opacity:.5;cursor:not-allowed}
+.sim-matrix tr.sim-matrix-divider td{border-top:1.5px solid #cbd5e1}
