@@ -4,11 +4,18 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Analizator RSU Shareworks (FIFO)</title>
-    <meta name="description" content="Jednoplikowy kalkulator RSU Shareworks z rozliczaniem partii metodą FIFO i szacowaniem polskiego podatku Belki 19%.">
+    <meta name="description" content="Jednoplikowy kalkulator RSU Shareworks z lokalnym importem raportów PDF (PDF.js), rozliczaniem partii metodą FIFO i szacowaniem polskiego podatku Belki 19%.">
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- Chart.js -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- PDF.js (lokalne parsowanie PDF w przeglądarce) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script>
+        if (window.pdfjsLib) {
+            pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        }
+    </script>
     <!-- Google Fonts: Inter -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -64,7 +71,7 @@
                     </div>
                     <div>
                         <h1 class="text-lg sm:text-xl font-bold text-slate-900 leading-tight">Analizator RSU Shareworks</h1>
-                        <p class="text-xs text-slate-500">Rozliczanie partii metodą FIFO • Podatek 19% (PL)</p>
+                        <p class="text-xs text-slate-500">Rozliczanie partii metodą FIFO • Import PDF • Podatek 19% (PL)</p>
                     </div>
                 </div>
 
@@ -89,7 +96,7 @@
                     <!-- Przyciski akcji -->
                     <div class="flex items-center gap-2 ml-auto sm:ml-0">
                         <button id="btn-load-sample" type="button" class="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl transition shadow-sm">
-                            Załaduj przykładowe
+                            Przykładowe
                         </button>
                         <button id="btn-export-csv" type="button" class="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl transition shadow-sm">
                             Eksportuj CSV
@@ -200,26 +207,49 @@
         <section class="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <!-- Panel wprowadzania danych (5 kolumn) -->
             <div class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
-                <div class="border-b border-slate-200 bg-slate-50/70 px-4 pt-3">
-                    <div class="flex gap-1" role="tablist" aria-label="Metody dodawania transakcji">
-                        <button type="button" role="tab" aria-selected="true" aria-controls="form-manual"
-                            class="tab-btn active px-3 py-2 text-xs sm:text-sm font-semibold rounded-t-xl border-b-2 border-slate-900 text-slate-900 bg-white transition" data-tab="manual">
+                <div class="border-b border-slate-200 bg-slate-50/70 px-3 pt-3 overflow-x-auto">
+                    <div class="flex gap-1 whitespace-nowrap" role="tablist" aria-label="Metody dodawania transakcji">
+                        <button type="button" role="tab" aria-selected="true" aria-controls="tab-pdf"
+                            class="tab-btn active px-3 py-2 text-xs font-semibold rounded-t-xl border-b-2 border-slate-900 text-slate-900 bg-white transition" data-tab="pdf">
+                            Import PDF
+                        </button>
+                        <button type="button" role="tab" aria-selected="false" aria-controls="form-manual"
+                            class="tab-btn px-3 py-2 text-xs font-medium rounded-t-xl border-b-2 border-transparent text-slate-500 hover:text-slate-800 transition" data-tab="manual">
                             Dodaj ręcznie
                         </button>
                         <button type="button" role="tab" aria-selected="false" aria-controls="tab-paste"
-                            class="tab-btn px-3 py-2 text-xs sm:text-sm font-medium rounded-t-xl border-b-2 border-transparent text-slate-500 hover:text-slate-800 transition" data-tab="paste">
-                            Wklej z Shareworks
+                            class="tab-btn px-3 py-2 text-xs font-medium rounded-t-xl border-b-2 border-transparent text-slate-500 hover:text-slate-800 transition" data-tab="paste">
+                            Wklej tekst
                         </button>
                         <button type="button" role="tab" aria-selected="false" aria-controls="tab-csv"
-                            class="tab-btn px-3 py-2 text-xs sm:text-sm font-medium rounded-t-xl border-b-2 border-transparent text-slate-500 hover:text-slate-800 transition" data-tab="csv">
-                            Import CSV
+                            class="tab-btn px-3 py-2 text-xs font-medium rounded-t-xl border-b-2 border-transparent text-slate-500 hover:text-slate-800 transition" data-tab="csv">
+                            CSV
                         </button>
                     </div>
                 </div>
 
                 <div class="p-5 flex-1">
-                    <!-- Zakładka 1: Dodaj ręcznie -->
-                    <form id="form-manual" role="tabpanel" class="tab-content space-y-4">
+                    <!-- Zakładka 1: Import PDF (Domyślna) -->
+                    <div id="tab-pdf" role="tabpanel" class="tab-content space-y-4">
+                        <div class="text-xs text-slate-600 space-y-1">
+                            <p class="font-semibold text-slate-800">Wgraj cały raport PDF z Shareworks (Statement of Account)</p>
+                            <p>Plik jest przetwarzany <strong>wyłącznie lokalnie w Twojej przeglądarce</strong>. Parser automatycznie wyłapie wszystkie bloki <em>Release</em> (vestingi) oraz <em>Sale</em> (sprzedaże) ze wszystkich stron i pominie duplikaty.</p>
+                        </div>
+
+                        <label id="pdf-dropzone" class="block w-full cursor-pointer rounded-2xl border-2 border-dashed border-slate-300 hover:border-slate-500 bg-slate-50 hover:bg-slate-100/70 transition p-6 text-center">
+                            <svg class="w-8 h-8 text-slate-400 mx-auto mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path>
+                            </svg>
+                            <span class="text-sm font-semibold text-slate-800 block">Wybierz lub upuść plik .PDF</span>
+                            <span class="text-xs text-slate-500 mt-1 block">Obsługuje wielostronicowe raporty Shareworks (możesz wybrać kilka plików)</span>
+                            <input type="file" id="pdf-file-input" accept=".pdf,application/pdf" multiple class="hidden">
+                        </label>
+
+                        <div id="pdf-status" role="status" class="hidden text-xs rounded-xl p-3 border"></div>
+                    </div>
+
+                    <!-- Zakładka 2: Dodaj ręcznie -->
+                    <form id="form-manual" role="tabpanel" class="tab-content hidden space-y-4">
                         <div class="grid grid-cols-2 gap-3">
                             <div>
                                 <label for="manual-type" class="block text-xs font-medium text-slate-600 mb-1">Typ operacji</label>
@@ -255,10 +285,10 @@
                         </button>
                     </form>
 
-                    <!-- Zakładka 2: Wklej z Shareworks -->
+                    <!-- Zakładka 3: Wklej tekst z Shareworks -->
                     <div id="tab-paste" role="tabpanel" class="tab-content hidden space-y-3">
                         <p class="text-xs text-slate-500">
-                            Wklej surowy tekst potwierdzenia z Shareworks (zawierający np. <code class="bg-slate-100 px-1 rounded">Release Date</code>, <code class="bg-slate-100 px-1 rounded">Release Price</code>, <code class="bg-slate-100 px-1 rounded">Quantity Released</code>) lub proste wiersze CSV (<code class="bg-slate-100 px-1 rounded">YYYY-MM-DD, VEST/SELL, ilość, cena</code>). Obsługiwane jest wklejenie wielu potwierdzeń naraz.
+                            Możesz wkleić jeden lub <strong>wiele bloków naraz</strong> skopiowanych z Shareworks (Ctrl+A → Ctrl+C z PDF) albo proste wiersze CSV (<code class="bg-slate-100 px-1 rounded">YYYY-MM-DD, VEST/SELL, ilość, cena</code>).
                         </p>
                         <textarea id="paste-input" rows="6" aria-label="Tekst z Shareworks lub wiersze CSV" placeholder="Przykład:&#10;Grant Name: RSU-GRANT-2025&#10;Release Date: 15-Nov-2025&#10;Release Price: $100.00 USD&#10;Number of Restricted Awards Disbursed: 25"
                             class="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs font-mono focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"></textarea>
@@ -399,7 +429,7 @@
     <!-- Stopka -->
     <footer class="bg-white border-t border-slate-200 py-4 mt-8">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center text-xs text-slate-400">
-            Dane są przechowywane wyłącznie lokalnie w Twojej przeglądarce (localStorage). Narzędzie ma charakter pomocniczy i nie stanowi porady podatkowej.
+            Dane i pliki PDF są przetwarzane wyłącznie lokalnie w Twojej przeglądarce (localStorage + PDF.js). Narzędzie ma charakter pomocniczy i nie stanowi porady podatkowej.
         </div>
     </footer>
 
@@ -542,6 +572,30 @@
             const rateInput = document.getElementById('usd-pln-rate');
             if (priceInput) priceInput.value = state.currentPrice;
             if (rateInput) rateInput.value = state.usdPlnRate;
+        }
+
+        // Dodawanie z wykrywaniem duplikatów (uwzględniając opis/grant)
+        function mergeTransactions(newTxs) {
+            const normDesc = (d) => String(d || '').trim().toLowerCase();
+            let addedCount = 0;
+            let skippedCount = 0;
+
+            for (const tx of newTxs) {
+                const exists = state.transactions.some(existing =>
+                    existing.date === tx.date &&
+                    existing.type === tx.type &&
+                    Math.abs(existing.qty - tx.qty) < 1e-6 &&
+                    Math.abs(existing.price - tx.price) < 1e-4 &&
+                    normDesc(existing.desc) === normDesc(tx.desc)
+                );
+                if (exists) {
+                    skippedCount++;
+                } else {
+                    state.transactions.push(tx);
+                    addedCount++;
+                }
+            }
+            return { addedCount, skippedCount };
         }
 
         // ==========================================
@@ -729,7 +783,7 @@
             const openLotsBody = document.getElementById('table-open-lots');
             const openLotsFoot = document.getElementById('tfoot-open-lots');
             if (enrichedOpenLots.length === 0) {
-                openLotsBody.innerHTML = `<tr><td colspan="9" class="px-5 py-8 text-center text-slate-400">Brak otwartych lotów. Dodaj vesting, aby zobaczyć analizę.</td></tr>`;
+                openLotsBody.innerHTML = `<tr><td colspan="9" class="px-5 py-8 text-center text-slate-400">Brak otwartych lotów. Wgraj PDF lub dodaj vesting.</td></tr>`;
                 openLotsFoot.innerHTML = '';
             } else {
                 openLotsBody.innerHTML = enrichedOpenLots.map(lot => `
@@ -1100,48 +1154,73 @@
 
         function parseShareworksBlocks(cleanText) {
             const results = [];
-            const DATE_FIELD_SEP = '(?::|\\t|\\s{2,}|\\s)';
-            const FIELD_SEP = '(?::|\\t|\\s{2,})';
+            const normalized = String(cleanText).replace(/\r\n?/g, '\n');
 
-            // 1a. Bloki RSU Release
-            const releaseAnchorRegex = new RegExp(`Release Date\\s*${DATE_FIELD_SEP}\\s*([^\\r\\n]+)`, 'gi');
-            const releaseAnchors = [...cleanText.matchAll(releaseAnchorRegex)];
+            // Zbieramy kotwice zdarzeń (Release / Sale / Trade / Execution) w kolejności występowania
+            const anchors = [];
+            const releaseAnchorRegex = /Release Date(?:[ \t]*:\s*|[ \t]+)([^\n]+)/gi;
+            for (const m of normalized.matchAll(releaseAnchorRegex)) {
+                anchors.push({ kind: 'VEST', index: m.index, endIndex: m.index + m[0].length, dateRaw: m[1] });
+            }
+            const saleAnchorRegex = /(?:Sale|Trade|Execution) Date(?:[ \t]*:\s*|[ \t]+)([^\n]+)/gi;
+            for (const m of normalized.matchAll(saleAnchorRegex)) {
+                anchors.push({ kind: 'SELL', index: m.index, endIndex: m.index + m[0].length, dateRaw: m[1] });
+            }
+            anchors.sort((a, b) => a.index - b.index);
 
-            if (releaseAnchors.length > 0) {
-                const grantBeforeFirst = /Grant Name\s*(?::|\t|\s{2,})/i.test(cleanText.slice(0, releaseAnchors[0].index));
+            if (anchors.length === 0) return results;
 
-                for (let i = 0; i < releaseAnchors.length; i++) {
-                    const anchor = releaseAnchors[i];
-                    const nextStart = i + 1 < releaseAnchors.length ? releaseAnchors[i + 1].index : cleanText.length;
-                    const afterSlice = cleanText.slice(anchor.index, nextStart);
-                    const prevEnd = i > 0 ? releaseAnchors[i - 1].index : 0;
-                    const beforeSlice = cleanText.slice(prevEnd, anchor.index);
+            // Nagłówki sekcji w raportach Shareworks (ograniczają dopasowania, by sąsiednie bloki się nie mieszały)
+            const sectionHeaderRegex = /(?:Share Units\s*-\s*Release|Restricted Stock Units\s*-\s*Release|Sale\s*\([A-Z0-9.]+\)|Trade Confirmation)/gi;
+            const sectionHeaders = [...normalized.matchAll(sectionHeaderRegex)].map(m => m.index);
 
-                    const date = extractDateCandidate(anchor[1]);
-                    const priceMatch = afterSlice.match(new RegExp(`Release Price\\s*${FIELD_SEP}\\s*\\$?([0-9][0-9., ]*)`, 'i'));
-                    const qtyMatch = afterSlice.match(new RegExp(`Number of Restricted Awards Disbursed\\s*${FIELD_SEP}\\s*([0-9][0-9., ]*)`, 'i'))
-                        || afterSlice.match(new RegExp(`Quantity Released\\s*${FIELD_SEP}\\s*([0-9][0-9., ]*)`, 'i'))
-                        || afterSlice.match(new RegExp(`Number of Restricted Awards Released\\s*${FIELD_SEP}\\s*([0-9][0-9., ]*)`, 'i'));
+            const FIELD_SEP = '(?:[ \\t]*:\\s*|[ \\t]{2,}|\\t)';
+            const grantRegex = /Grant Name(?:[ \t]*:\s*|[ \t]{2,}|\t)([^\t\n]+?)(?:\s+(?:Release Method|Grant Date|Release Date|Award Type|Plan Name)\s*:|\s{2,}|(?=\n|$))/im;
+            const claimedGrantOffsets = new Set();
 
-                    const grantRegex = /Grant Name\s*(?::|\t|\s{2,})\s*([^\t\r\n]+?)(?:\s+(?:Release Method|Release Date|Award Type|Plan Name)\s*:|\s{2,}|(?=\r|\n|$))/im;
-                    let grantMatch = null;
-                    if (grantBeforeFirst) {
-                        const allGrantsBefore = [...beforeSlice.matchAll(new RegExp(grantRegex.source, 'gim'))];
-                        grantMatch = allGrantsBefore.length ? allGrantsBefore[allGrantsBefore.length - 1] : null;
-                    }
-                    if (!grantMatch) {
-                        const candidateAfter = afterSlice.match(grantRegex);
-                        if (candidateAfter && (!grantBeforeFirst || i === releaseAnchors.length - 1)) {
-                            grantMatch = candidateAfter;
-                        }
+            for (let i = 0; i < anchors.length; i++) {
+                const anchor = anchors[i];
+                const nextAnchorIdx = i + 1 < anchors.length ? anchors[i + 1].index : normalized.length;
+                const nextHeaderIdx = sectionHeaders.find(idx => idx > anchor.endIndex);
+                const forwardEnd = nextHeaderIdx !== undefined ? Math.min(nextAnchorIdx, nextHeaderIdx) : nextAnchorIdx;
+
+                const prevAnchorEnd = i > 0 ? anchors[i - 1].endIndex : 0;
+                let prevHeaderIdx = 0;
+                for (const hIdx of sectionHeaders) {
+                    if (hIdx <= anchor.index) prevHeaderIdx = hIdx;
+                    else break;
+                }
+                const backwardStart = Math.max(prevAnchorEnd, prevHeaderIdx);
+
+                const beforeSlice = normalized.slice(backwardStart, anchor.index);
+                const afterSlice = normalized.slice(anchor.index, forwardEnd);
+                const date = extractDateCandidate(anchor.dateRaw);
+
+                if (anchor.kind === 'VEST') {
+                    const priceMatch = afterSlice.match(new RegExp(`Release Price${FIELD_SEP}\\$?[ \\t]*([0-9][0-9., ]*)`, 'i'));
+                    const qtyMatch = afterSlice.match(new RegExp(`Number of Restricted Awards Disbursed${FIELD_SEP}([0-9][0-9., ]*)`, 'i'))
+                        || afterSlice.match(new RegExp(`Quantity Released${FIELD_SEP}([0-9][0-9., ]*)`, 'i'))
+                        || afterSlice.match(new RegExp(`Number of Restricted Awards Released${FIELD_SEP}([0-9][0-9., ]*)`, 'i'));
+
+                    const grantsBefore = [...beforeSlice.matchAll(new RegExp(grantRegex.source, 'gim'))]
+                        .map(m => ({ absIdx: backwardStart + m.index, text: m[1].trim() }))
+                        .filter(g => !claimedGrantOffsets.has(g.absIdx));
+
+                    let chosenGrant = grantsBefore.length ? grantsBefore[grantsBefore.length - 1] : null;
+                    if (!chosenGrant) {
+                        const grantsAfter = [...afterSlice.matchAll(new RegExp(grantRegex.source, 'gim'))]
+                            .map(m => ({ absIdx: anchor.index + m.index, text: m[1].trim() }))
+                            .filter(g => !claimedGrantOffsets.has(g.absIdx));
+                        chosenGrant = grantsAfter.length ? grantsAfter[0] : null;
                     }
 
                     if (date && priceMatch && qtyMatch) {
                         const price = parseLocaleNumber(priceMatch[1], ',');
                         const qty = parseLocaleNumber(qtyMatch[1], ',');
-                        const desc = grantMatch ? grantMatch[1].trim() : 'Shareworks RSU Release';
+                        const desc = chosenGrant ? chosenGrant.text : 'Shareworks RSU Release';
 
                         if (!isNaN(price) && price >= 0 && !isNaN(qty) && qty > 0) {
+                            if (chosenGrant) claimedGrantOffsets.add(chosenGrant.absIdx);
                             results.push({
                                 id: generateId(),
                                 date,
@@ -1152,22 +1231,9 @@
                             });
                         }
                     }
-                }
-            }
-
-            // 1b. Bloki sprzedaży Shareworks (Sale Date / Trade Date)
-            const saleAnchorRegex = new RegExp(`(?:Sale|Trade) Date\\s*${DATE_FIELD_SEP}\\s*([^\\r\\n]+)`, 'gi');
-            const saleAnchors = [...cleanText.matchAll(saleAnchorRegex)];
-
-            if (saleAnchors.length > 0) {
-                for (let i = 0; i < saleAnchors.length; i++) {
-                    const anchor = saleAnchors[i];
-                    const nextStart = i + 1 < saleAnchors.length ? saleAnchors[i + 1].index : cleanText.length;
-                    const afterSlice = cleanText.slice(anchor.index, nextStart);
-
-                    const date = extractDateCandidate(anchor[1]);
-                    const priceMatch = afterSlice.match(new RegExp(`(?:Sale|Execution) Price\\s*${FIELD_SEP}\\s*\\$?([0-9][0-9., ]*)`, 'i'));
-                    const qtyMatch = afterSlice.match(new RegExp(`(?:Quantity Sold|Shares Sold|Number of Shares Sold)\\s*${FIELD_SEP}\\s*([0-9][0-9., ]*)`, 'i'));
+                } else {
+                    const priceMatch = afterSlice.match(new RegExp(`(?:Sale Price|Execution Price|Price per Share)${FIELD_SEP}\\$?[ \\t]*([0-9][0-9., ]*)`, 'i'));
+                    const qtyMatch = afterSlice.match(new RegExp(`(?:Quantity Sold|Shares Sold|Number of Shares Sold)${FIELD_SEP}([0-9][0-9., ]*)`, 'i'));
 
                     if (date && priceMatch && qtyMatch) {
                         const price = parseLocaleNumber(priceMatch[1], ',');
@@ -1260,13 +1326,89 @@
                 if (parsed.length === 0) {
                     showToast('Nie znaleziono poprawnych wierszy w pliku CSV.', 'error');
                 } else {
-                    state.transactions.push(...parsed);
+                    const { addedCount, skippedCount } = mergeTransactions(parsed);
                     saveState();
                     render();
-                    showToast(`Zaimportowano ${parsed.length} ${pluralizePL(parsed.length, 'transakcję', 'transakcje', 'transakcji')} z pliku CSV.`);
+                    if (addedCount === 0) {
+                        showToast(`Wszystkie rozpoznane transakcje (${skippedCount}) już istnieją na liście.`, 'warning');
+                    } else {
+                        const skipInfo = skippedCount > 0 ? ` (pominięto ${skippedCount} ${pluralizePL(skippedCount, 'duplikat', 'duplikaty', 'duplikatów')})` : '';
+                        showToast(`Dodano ${addedCount} ${pluralizePL(addedCount, 'transakcję', 'transakcje', 'transakcji')} z CSV${skipInfo}.`);
+                    }
                 }
             };
             reader.readAsText(file);
+        }
+
+        async function handlePdfFiles(fileList) {
+            const files = Array.from(fileList || []).filter(f => f && (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)));
+            if (files.length === 0) {
+                showToast('Upuść plik w formacie .PDF.', 'warning');
+                return;
+            }
+
+            const statusBox = document.getElementById('pdf-status');
+            statusBox.className = 'text-xs rounded-xl p-3 border bg-slate-50 border-slate-200 text-slate-700';
+            statusBox.textContent = files.length === 1
+                ? `Odczytywanie pliku "${files[0].name}"...`
+                : `Odczytywanie ${files.length} plików PDF...`;
+            statusBox.classList.remove('hidden');
+
+            try {
+                if (!window.pdfjsLib) {
+                    throw new Error('Biblioteka PDF.js nie została załadowana. Sprawdź połączenie z internetem.');
+                }
+
+                let totalPages = 0;
+                const allParsed = [];
+
+                for (const file of files) {
+                    const arrayBuffer = await file.arrayBuffer();
+                    const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+                    totalPages += pdf.numPages;
+                    let fullText = '';
+
+                    for (let i = 1; i <= pdf.numPages; i++) {
+                        const page = await pdf.getPage(i);
+                        const content = await page.getTextContent();
+                        const pageText = content.items
+                            .filter(item => typeof item.str === 'string')
+                            .map(item => item.str + (item.hasEOL ? '\n' : ' '))
+                            .join('');
+                        fullText += pageText + '\n';
+                    }
+
+                    const parsedFromFile = parseShareworksText(fullText);
+                    allParsed.push(...parsedFromFile);
+                }
+
+                if (allParsed.length === 0) {
+                    statusBox.className = 'text-xs rounded-xl p-3 border bg-amber-50 border-amber-200 text-amber-800';
+                    statusBox.textContent = `Przeskanowano ${totalPages} str. PDF, ale nie rozpoznano standardowych bloków Shareworks (Release Date / Release Price lub Sale Date / Sale Price).`;
+                    showToast('Nie znaleziono transakcji w wgranym pliku PDF.', 'warning');
+                    return;
+                }
+
+                const { addedCount, skippedCount } = mergeTransactions(allParsed);
+                saveState();
+                render();
+
+                const skipInfo = skippedCount > 0 ? ` (pominięto ${skippedCount} ${pluralizePL(skippedCount, 'duplikat', 'duplikaty', 'duplikatów')})` : '';
+                if (addedCount === 0) {
+                    statusBox.className = 'text-xs rounded-xl p-3 border bg-amber-50 border-amber-200 text-amber-800';
+                    statusBox.textContent = `Przeskanowano ${totalPages} str. PDF. Wszystkie rozpoznane transakcje (${skippedCount}) już istnieją na liście.`;
+                    showToast(`Wszystkie rozpoznane transakcje (${skippedCount}) już istnieją na liście.`, 'warning');
+                } else {
+                    statusBox.className = 'text-xs rounded-xl p-3 border bg-emerald-50 border-emerald-200 text-emerald-800';
+                    statusBox.textContent = `Przeskanowano ${totalPages} str. PDF. Dodano ${addedCount} ${pluralizePL(addedCount, 'nową transakcję', 'nowe transakcje', 'nowych transakcji')}${skipInfo}.`;
+                    showToast(`Zaimportowano ${addedCount} ${pluralizePL(addedCount, 'transakcję', 'transakcje', 'transakcji')} z PDF${skipInfo}.`);
+                }
+            } catch (err) {
+                console.error(err);
+                statusBox.className = 'text-xs rounded-xl p-3 border bg-rose-50 border-rose-200 text-rose-800';
+                statusBox.textContent = `Błąd odczytu PDF: ${err.message}`;
+                showToast('Błąd podczas przetwarzania PDF.', 'error');
+            }
         }
 
         if (typeof document !== 'undefined') {
@@ -1306,10 +1448,36 @@
                         btn.setAttribute('aria-selected', 'true');
 
                         const target = btn.dataset.tab;
+                        document.getElementById('tab-pdf').classList.toggle('hidden', target !== 'pdf');
                         document.getElementById('form-manual').classList.toggle('hidden', target !== 'manual');
                         document.getElementById('tab-paste').classList.toggle('hidden', target !== 'paste');
                         document.getElementById('tab-csv').classList.toggle('hidden', target !== 'csv');
                     });
+                });
+
+                // Import PDF (kliknięcie + drag & drop)
+                const pdfInput = document.getElementById('pdf-file-input');
+                const pdfDropzone = document.getElementById('pdf-dropzone');
+
+                pdfInput.addEventListener('change', (e) => {
+                    if (e.target.files && e.target.files.length > 0) {
+                        handlePdfFiles(e.target.files);
+                        e.target.value = '';
+                    }
+                });
+
+                pdfDropzone.addEventListener('dragover', (e) => {
+                    e.preventDefault();
+                    pdfDropzone.classList.add('border-slate-900', 'bg-slate-100');
+                });
+                pdfDropzone.addEventListener('dragleave', () => {
+                    pdfDropzone.classList.remove('border-slate-900', 'bg-slate-100');
+                });
+                pdfDropzone.addEventListener('drop', (e) => {
+                    e.preventDefault();
+                    pdfDropzone.classList.remove('border-slate-900', 'bg-slate-100');
+                    const files = e.dataTransfer && e.dataTransfer.files;
+                    handlePdfFiles(files);
                 });
 
                 // Dodawanie ręczne
@@ -1358,11 +1526,16 @@
                         return;
                     }
 
-                    state.transactions.push(...parsed);
+                    const { addedCount, skippedCount } = mergeTransactions(parsed);
                     saveState();
                     render();
                     input.value = '';
-                    showToast(`Zaimportowano ${parsed.length} ${pluralizePL(parsed.length, 'transakcję', 'transakcje', 'transakcji')}.`);
+                    if (addedCount === 0) {
+                        showToast(`Wszystkie rozpoznane transakcje (${skippedCount}) już istnieją na liście.`, 'warning');
+                    } else {
+                        const skipInfo = skippedCount > 0 ? ` (pominięto ${skippedCount} ${pluralizePL(skippedCount, 'duplikat', 'duplikaty', 'duplikatów')})` : '';
+                        showToast(`Dodano ${addedCount} ${pluralizePL(addedCount, 'transakcję', 'transakcje', 'transakcji')}${skipInfo}.`);
+                    }
                 });
 
                 // Import pliku CSV (kliknięcie + drag & drop)

@@ -2,38 +2,43 @@
 
 Jednoplikowa aplikacja webowa do analizy portfela akcji **RSU** (np. z platformy Morgan Stanley Shareworks), rozliczania sprzedaży metodą **FIFO** oraz szacowania polskiego **podatku Belki (19%)**.
 
+- **Wersja na żywo (GitHub Pages)**: https://stricte.github.io/szerworks/
+
 ## Najważniejsze funkcje
 
+- **Lokalny import całych raportów PDF (PDF.js)**: Wgraj pojedyncze potwierdzenie lub wielostronicowy raport *Statement of Account* PDF z Shareworks (kliknięciem albo metodą *drag & drop*, także wiele plików naraz). Wszystkie strony są parsowane lokalnie w przeglądarce z automatycznym wyłapaniem sekcji *Release* (vesting) i *Sale* (sprzedaż).
+- **Wykrywanie duplikatów**: Ponowne wgranie tego samego raportu PDF, tekstu lub pliku CSV automatycznie pomija już zapisane transakcje (`mergeTransactions`).
 - **Wycena na żywo (USD i PLN)**: Zmiana aktualnej ceny akcji oraz kursu `USD/PLN` w górnym pasku natychmiast przelicza cały dashboard bez przeładowania strony.
 - **4 karty KPI**:
   - Posiadane akcje, liczba otwartych lotów oraz bieżąca wartość portfela (USD i PLN).
   - Niezrealizowany wynik otwartych partii względem ceny z dnia vestingu (FMV) w USD, PLN i procentowo.
   - Podział obecnie posiadanych akcji na partie „Na plusie” i „Na minusie” (liczba akcji, wartość oraz pasek proporcji).
   - Podsumowanie zrealizowanych sprzedaży oraz szacunkowy podatek 19% liczony od pełnego przychodu (przy koszcie nabycia RSU = 0 zł).
-- **3 sposoby wprowadzania transakcji**:
-  1. **Dodaj ręcznie** (`VEST` / `SELL`, data, ilość, cena USD, opis/grant).
-  2. **Wklej z Shareworks** — wbudowany parser surowego tekstu z potwierdzeń *RSU Release* (obsługuje również wklejenie wielu potwierdzeń naraz) oraz wierszy CSV/TSV.
-  3. **Import pliku `.csv`** — poprzez wybór pliku lub przeciągnięcie i upuszczenie (*drag & drop*).
+- **4 sposoby wprowadzania transakcji**:
+  1. **Import PDF** *(domyślna zakładka)* — obsługa całych raportów PDF z Shareworks (kliknięcie lub *drag & drop*).
+  2. **Dodaj ręcznie** — formularz (`VEST` / `SELL`, data, ilość, cena USD, opis/grant).
+  3. **Wklej tekst** — parser tekstu skopiowanego z PDF/Shareworks (`Ctrl+A` → `Ctrl+C`, wiele bloków naraz) oraz prostych wierszy CSV/TSV.
+  4. **CSV** — import pliku `.csv` (kliknięcie lub *drag & drop*, separatory `,`, `;`, `\t`).
 - **Silnik FIFO i ostrzeżenia spójności**: Chronologiczne parowanie sprzedaży z najstarszymi otwartymi partiami (w tym samym dniu `VEST` przed `SELL`) z powiadomieniem, jeśli sprzedaż przekracza dostępne akcje.
 - **Wykres Chart.js**: Wykres słupkowy zysku/straty (USD) dla każdego otwartego lotu (zielony = na plusie, czerwony = na minusie) z interaktywnymi tooltipami.
 - **3 tabele analityczne z podsumowaniami**: Otwarte loty (po FIFO), Historia sprzedaży (z rozpiską zdjętych lotów i podatkiem 19%) oraz Wszystkie wprowadzone transakcje (z opcją usunięcia).
-- **Trwałość danych i eksport**: Automatyczny zapis w `localStorage` przeglądarki, przycisk przywracania danych przykładowych, eksport do pliku `.csv` (UTF-8 z BOM dla Excela) oraz czyszczenie danych z oknem potwierdzenia.
+- **Trwałość danych i eksport**: Automatyczny zapis w `localStorage` przeglądarki, przywracanie danych przykładowych, eksport do pliku `.csv` (UTF-8 z BOM dla Excela) oraz czyszczenie danych z oknem potwierdzenia.
 
 ## Jak uruchomić
 
-Aplikacja nie wymaga instalacji zależności ani procesu budowania — całość znajduje się w jednym pliku [`index.html`](index.html) (korzystającym z Tailwind CSS i Chart.js przez CDN).
+Aplikacja nie wymaga instalacji zależności ani procesu budowania — całość znajduje się w jednym pliku [`index.html`](index.html) (korzystającym z Tailwind CSS, Chart.js oraz PDF.js przez CDN).
 
-### 1. Bezpośrednio w przeglądarce
+### 1. Online (GitHub Pages)
+Otwórz aplikację bezpośrednio pod adresem: **https://stricte.github.io/szerworks/**
+
+### 2. Bezpośrednio z dysku w przeglądarce
 Otwórz plik `index.html` dwuklikiem w dowolnej nowoczesnej przeglądarce (Chrome, Firefox, Safari, Edge).
 
-### 2. Przez lokalny serwer HTTP
+### 3. Przez lokalny serwer HTTP
 ```bash
 python3 -m http.server 8000
 ```
 Następnie otwórz w przeglądarce adres `http://localhost:8000`.
-
-### 3. GitHub Pages (opcjonalnie)
-Jeśli repozytorium ma status publiczny, w ustawieniach repozytorium na GitHubie (**Settings → Pages**) możesz wybrać źródło **Deploy from a branch**, gałąź `main` oraz katalog `/ (root)`.
 
 ## Obsługiwane formaty danych
 
@@ -48,7 +53,7 @@ Data,Typ,Ilosc,Cena,Opis
 
 Obsługiwane typy operacji: `VEST` / `RELEASE` oraz `SELL` / `SALE`.
 
-### Tekst skopiowany z Shareworks
+### Tekst lub raport PDF z Shareworks
 ```text
 Grant Name: RSU-GRANT-2025
 Release Date: 15-Nov-2025
@@ -58,4 +63,4 @@ Number of Restricted Awards Disbursed: 25
 
 ## Prywatność i zastrzeżenie
 
-Wszystkie dane są przetwarzane i zapisywane wyłącznie lokalnie w pamięci `localStorage` Twojej przeglądarki — nic nie jest wysyłane na zewnętrzne serwery. Narzędzie ma charakter wyłącznie pomocniczy/informacyjny i nie stanowi porady podatkowej ani finansowej.
+Wszystkie dane i pliki PDF są przetwarzane oraz zapisywane wyłącznie lokalnie w Twojej przeglądarce (`localStorage` + `PDF.js`) — nic nie jest wysyłane na zewnętrzne serwery. Narzędzie ma charakter wyłącznie pomocniczy/informacyjny i nie stanowi porady podatkowej ani finansowej.
