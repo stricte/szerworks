@@ -791,6 +791,7 @@ function extractPageTextVisualOrder(content) {
 
 const SHAREWORKS_FIELD_SEP = '(?:[ \\t]*:\\s*|[ \\t]{2,}|\\t)';
 const SHAREWORKS_GRANT_REGEX = /Grant Name(?:[ \t]*:\s*|[ \t]{2,}|\t)(?!(?:Release Method|Grant Date|Release Date|Delivery Method|Award Type|Plan Name)\b)([^\t\n]+?)(?:\s+(?:Release Method|Grant Date|Release Date|Delivery Method|Award Type|Plan Name)\s*:|\s{2,}|\t|(?=\n|$))/im;
+const SHAREWORKS_REF_REGEX = /Reference Number(?:[ \t]*:\s*|[ \t]{2,}|\t)(?!(?:Withdrawal Type|Transaction Type|Settlement Date|Market Price Per Unit|Shares Sold)\b)([^\t\n]+?)(?:\s+(?:Withdrawal Type|Transaction Type|Settlement Date)\s*:|\s{2,}|\t|(?=\n|$))/im;
 
 function parseReleaseChunk(chunk, fallbackGrant = null) {
     const dateMatch = chunk.match(/Release Date(?:[ \t]*:\s*|[ \t]+)([^\n]+)/i);
@@ -823,12 +824,13 @@ function parseReleaseChunk(chunk, fallbackGrant = null) {
 }
 
 function parseSaleChunk(chunk) {
-    const dateMatch = chunk.match(/(?:Sale|Trade|Execution) Date(?:[ \t]*:\s*|[ \t]+)([^\n]+)/i);
+    const dateMatch = chunk.match(/(?:Sale|Trade|Execution) Date(?:[ \t]*:\s*|[ \t]+)([^\n]+)/i)
+        || chunk.match(/Withdrawal\s+on[ \t]+([^\n]+)/i);
     if (!dateMatch) return null;
     const date = extractDateCandidate(dateMatch[1]);
     if (!date) return null;
 
-    const priceMatch = chunk.match(new RegExp(`(?:Average Sale Price|Sale Price|Execution Price|Price per Share)${SHAREWORKS_FIELD_SEP}\\$?[ \\t]*([0-9][0-9.,]*)`, 'i'));
+    const priceMatch = chunk.match(new RegExp(`(?:Market Price Per Unit|Average Sale Price|Sale Price|Execution Price|Price per Share)${SHAREWORKS_FIELD_SEP}\\$?[ \\t]*([0-9][0-9.,]*)`, 'i'));
     const qtyMatch = chunk.match(new RegExp(`(?:Quantity Sold|Shares Sold|Number of Shares Sold)${SHAREWORKS_FIELD_SEP}([0-9][0-9.,]*)`, 'i'));
     if (!priceMatch || !qtyMatch) return null;
 
@@ -836,13 +838,16 @@ function parseSaleChunk(chunk) {
     const qty = parseLocaleNumber(qtyMatch[1], ',');
     if (isNaN(price) || price < 0 || isNaN(qty) || qty <= 0) return null;
 
+    const refMatch = chunk.match(SHAREWORKS_REF_REGEX);
+    const desc = refMatch ? `Shareworks Sale (${refMatch[1].trim()})` : 'Shareworks Sale';
+
     return {
         id: generateId(),
         date,
         type: 'SELL',
         qty,
         price,
-        desc: 'Shareworks Sale'
+        desc
     };
 }
 
@@ -853,6 +858,10 @@ function collectEventAnchors(text) {
     }
     for (const m of text.matchAll(/(?:Sale|Trade|Execution) Date(?:[ \t]*:\s*|[ \t]+)([^\n]+)/gi)) {
         anchors.push({ kind: 'SELL', index: m.index, endIndex: m.index + m[0].length, dateRaw: m[1] });
+    }
+    for (const m of text.matchAll(/(?:^|\n)[ \t]*Withdrawal\s+on[ \t]+([^\n]+)/gi)) {
+        const offset = m[0].startsWith('\n') ? m.index + 1 : m.index;
+        anchors.push({ kind: 'SELL', index: offset, endIndex: m.index + m[0].length, dateRaw: m[1] });
     }
     anchors.sort((a, b) => a.index - b.index);
     return anchors;
@@ -872,7 +881,7 @@ function parseHeaderlessChunk(chunk) {
     }
 
     // Sprawdzamy, czy pola (np. Release Price / Sale Price) występują PRZED kotwicą daty (układ tabel Shareworks)
-    const priceBeforeFirst = new RegExp(`(?:Release Price|Average Sale Price|Sale Price|Execution Price|Price per Share)${SHAREWORKS_FIELD_SEP}`, 'i')
+    const priceBeforeFirst = new RegExp(`(?:Release Price|Market Price Per Unit|Average Sale Price|Sale Price|Execution Price|Price per Share)${SHAREWORKS_FIELD_SEP}`, 'i')
         .test(chunk.slice(0, anchors[0].index));
 
     if (priceBeforeFirst) {
@@ -928,14 +937,14 @@ function parseShareworksBlocks(cleanText) {
     const results = [];
     const normalized = String(cleanText).replace(/\r\n?/g, '\n');
 
-    const sectionHeaderRegex = /^[ \t]*(?:Share Units\s*-\s*Release|Restricted Stock Units\s*-\s*Release|RSU\s*-\s*Release|Sale\s*\([A-Z0-9._-]+\)|Stock Sale\b|Trade Confirmation)/gim;
+    const sectionHeaderRegex = /^[ \t]*(?:Share Units\s*-\s*Release|Restricted Stock Units\s*-\s*Release|RSU\s*-\s*Release|Sale\s*\([A-Z0-9._-]+\)|Stock Sale\b|Trade Confirmation|Withdrawal\s+on[ \t]+[^\n]+)/gim;
     const hasSectionHeaders = sectionHeaderRegex.test(normalized);
 
     if (!hasSectionHeaders) {
         return parseHeaderlessChunk(normalized);
     }
 
-    const sectionSplitter = /(?=^[ \t]*(?:Share Units\s*-\s*Release|Restricted Stock Units\s*-\s*Release|RSU\s*-\s*Release|Sale\s*\([A-Z0-9._-]+\)|Stock Sale\b|Trade Confirmation))/gim;
+    const sectionSplitter = /(?=^[ \t]*(?:Share Units\s*-\s*Release|Restricted Stock Units\s*-\s*Release|RSU\s*-\s*Release|Sale\s*\([A-Z0-9._-]+\)|Stock Sale\b|Trade Confirmation|Withdrawal\s+on[ \t]+[^\n]+))/gim;
     const sections = normalized.split(sectionSplitter).filter(s => s.trim().length > 0);
 
     for (const section of sections) {
@@ -943,7 +952,7 @@ function parseShareworksBlocks(cleanText) {
         if (anchors.length === 0) continue;
 
         if (anchors.length === 1) {
-            const isSaleSection = /^[ \t]*(?:Sale\s*\(|Stock Sale\b|Trade Confirmation)/i.test(section);
+            const isSaleSection = /^[ \t]*(?:Sale\s*\(|Stock Sale\b|Trade Confirmation|Withdrawal\s+on\b)/i.test(section);
             const parsed = isSaleSection
                 ? (parseSaleChunk(section) || parseReleaseChunk(section))
                 : (parseReleaseChunk(section) || parseSaleChunk(section));

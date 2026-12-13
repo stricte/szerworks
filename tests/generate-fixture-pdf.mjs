@@ -199,3 +199,116 @@ const p2 = [
 
 buildPdf(OUT_PATH, [p1, p2]);
 console.log(`Generated fixture PDF: ${OUT_PATH} (${fs.statSync(OUT_PATH).size} bytes)`);
+
+// Drugi plik testowy: struktura sekcji "Withdrawal on <Date>" + "Sale Breakdown" (wyłącznie fikcyjne dane)
+const WITHDRAWAL_OUT_PATH = path.join(__dirname, 'fixtures', 'shareworks_withdrawal_sale.pdf');
+
+function buildWithdrawalFrame(x, topY, width, title) {
+    const bannerH = 18;
+    const upperH = 74;
+    const subBannerH = 16;
+    const subHeaderH = 16;
+    const rowsH = 58;
+    const totalH = bannerH + upperH + subBannerH + subHeaderH + rowsH;
+    const ops = [
+        drawRect(x, topY - bannerH, width, bannerH, { fillGray: 0.85, strokeGray: 0.2 }),
+        drawText(x + 5, topY - 12.5, title, { font: 'F2', size: 10 }),
+        drawRect(x, topY - bannerH - upperH, width, upperH, { strokeGray: 0.2 }),
+        drawLine(x + 135, topY - bannerH, x + 135, topY - bannerH - upperH),
+        drawLine(x + 275, topY - bannerH, x + 275, topY - bannerH - upperH),
+        drawLine(x + 415, topY - bannerH, x + 415, topY - bannerH - upperH),
+        drawRect(x, topY - bannerH - upperH - subBannerH, width, subBannerH, { strokeGray: 0.2 }),
+        drawText(x + 5, topY - bannerH - upperH - 11.5, 'Sale Breakdown', { font: 'F2', size: 9.5 }),
+        drawRect(x, topY - bannerH - upperH - subBannerH - subHeaderH, width, subHeaderH, { strokeGray: 0.2 }),
+        drawText(x + 120, topY - bannerH - upperH - subBannerH - 11.5, 'Description', { font: 'F2', size: 8.5 }),
+        drawText(x + 410, topY - bannerH - upperH - subBannerH - 11.5, 'Value', { font: 'F2', size: 8.5 }),
+        drawRect(x, topY - totalH, width, rowsH, { strokeGray: 0.2 }),
+        drawLine(x + 275, topY - bannerH - upperH - subBannerH, x + 275, topY - totalH),
+    ];
+    return ops;
+}
+
+const wP1 = [
+    // Blok 1: kolumny 3 i 4 zapisane PRZED kolumnami 1 i 2 oraz rozbity tysiąc "1" + ",250"
+    ...buildWithdrawalFrame(30, 760, 552, 'Withdrawal on October 18, 2025'),
+    drawText(309, 730, 'Withdrawal Type:'),
+    drawText(450, 730, 'Ad Hoc'),
+    drawText(309, 717, 'Transaction Type:'),
+    drawText(450, 717, 'Real Time Withdrawal'),
+    drawText(309, 704, 'Settlement Date:'),
+    drawText(450, 704, '20-Oct-2025'),
+    drawText(309, 691, 'Market Price Per Unit:'),
+    drawText(450, 691, '$118.425600 USD'),
+    drawText(309, 678, 'Shares Sold:'),
+    drawText(450, 678, '1'),
+    drawText(455, 678, ',250'),
+
+    drawText(34, 730, 'Reference Number:'),
+    drawText(169, 730, 'WRC0001001'),
+    drawText(34, 717, 'Savings Plan:'),
+    drawText(169, 717, 'Demo Corp Share Holdings USD'),
+    drawText(34, 704, 'Fund'),
+    drawText(169, 704, 'Demo Corp, Inc - Class A NASDAQ'),
+    drawText(34, 691, 'Source of Money:'),
+    drawText(169, 691, 'Employee'),
+    drawText(34, 678, 'Delivery Method:'),
+    drawText(169, 678, 'Wire to bank account'),
+
+    drawText(34, 623, 'Gross Proceeds'),
+    drawText(485, 623, '$148,032.00 USD'),
+    drawText(34, 611, 'Wire Fee'),
+    drawText(495, 611, '$-15.00 USD'),
+    drawText(34, 599, 'Brokerage Commission'),
+    drawText(498, 599, '$-5.40 USD'),
+    drawText(34, 587, 'Supplemental Transaction Fee'),
+    drawText(498, 587, '$-3.85 USD'),
+    drawText(425, 566, 'Net Proceeds: $148,007.75 USD', { font: 'F2', size: 8.5 }),
+
+    // Blok 2 na tej samej stronie
+    ...buildWithdrawalFrame(30, 520, 552, 'Withdrawal on January 22, 2026'),
+    drawText(34, 490, 'Reference Number:'),
+    drawText(169, 490, 'WRC0001002'),
+    drawText(309, 490, 'Withdrawal Type:'),
+    drawText(450, 490, 'Ad Hoc'),
+    drawText(34, 477, 'Savings Plan:'),
+    drawText(169, 477, 'Demo Corp Share Holdings USD'),
+    drawText(309, 477, 'Transaction Type:'),
+    drawText(450, 477, 'Real Time Withdrawal'),
+    drawText(34, 464, 'Fund'),
+    drawText(169, 464, 'Demo Corp, Inc - Class A NASDAQ'),
+    drawText(309, 464, 'Settlement Date:'),
+    drawText(450, 464, '23-Jan-2026'),
+    drawText(34, 451, 'Source of Money:'),
+    drawText(169, 451, 'Employee'),
+    drawText(309, 451, 'Market Price Per Unit:'),
+    drawText(450, 451, '$134.612500 USD'),
+    drawText(34, 438, 'Delivery Method:'),
+    drawText(169, 438, 'Wire to bank account'),
+    drawText(309, 438, 'Shares Sold:'),
+    drawText(450, 438, '180'),
+
+    drawText(34, 383, 'Gross Proceeds'),
+    drawText(488, 383, '$24,230.25 USD'),
+    drawText(34, 371, 'Wire Fee'),
+    drawText(495, 371, '$-15.00 USD'),
+    drawText(34, 359, 'Brokerage Commission'),
+    drawText(498, 359, '$-4.25 USD'),
+    drawText(428, 326, 'Net Proceeds: $24,211.00 USD', { font: 'F2', size: 8.5 }),
+].join('\n') + '\n';
+
+// Strona 2: wypłata gotówki bez sprzedaży akcji (test negatywny - musi zostać pominięta)
+const wP2 = [
+    ...buildTableFrame(30, 760, 552, 85, [165, 305, 455], 'Withdrawal on March 5, 2026'),
+    drawText(34, 730, 'Reference Number:'),
+    drawText(169, 730, 'WRC0001003'),
+    drawText(309, 730, 'Withdrawal Type:'),
+    drawText(459, 730, 'Cash'),
+    drawText(34, 716, 'Delivery Method:'),
+    drawText(169, 716, 'Wire to bank account'),
+    drawText(309, 716, 'Net Proceeds:'),
+    drawText(459, 716, '$500.00 USD'),
+].join('\n') + '\n';
+
+buildPdf(WITHDRAWAL_OUT_PATH, [wP1, wP2]);
+console.log(`Generated fixture PDF: ${WITHDRAWAL_OUT_PATH} (${fs.statSync(WITHDRAWAL_OUT_PATH).size} bytes)`);
+

@@ -135,6 +135,106 @@ test('parses binary 4-column Shareworks PDF fixture end-to-end via local PDF.js,
     approx(sale.gainVsFmv, 150.00);
 });
 
+test('parses Shareworks Withdrawal sale PDF fixture, ignores cash-only withdrawal, and computes FIFO', async () => {
+    const pdfjsLib = require(path.join(ROOT_DIR, 'vendor/pdf.min.js'));
+    pdfjsLib.GlobalWorkerOptions.workerSrc = path.join(ROOT_DIR, 'vendor/pdf.worker.min.js');
+
+    const pdfPath = path.join(__dirname, 'fixtures/shareworks_withdrawal_sale.pdf');
+    const data = new Uint8Array(fs.readFileSync(pdfPath));
+    const pdf = await pdfjsLib.getDocument({
+        data,
+        isEvalSupported: false,
+        disableFontFace: true,
+        verbosity: pdfjsLib.VerbosityLevel.ERRORS
+    }).promise;
+
+    assert.equal(pdf.numPages, 2);
+
+    const ctx = loadAppContext();
+    const pagesText = [];
+    for (let i = 1; i <= pdf.numPages; i++) {
+        const page = await pdf.getPage(i);
+        ctx.sandbox.__pageContent = await page.getTextContent();
+        pagesText.push(ctx.run('extractPageTextVisualOrder(__pageContent)'));
+        delete ctx.sandbox.__pageContent;
+    }
+
+    ctx.sandbox.__fullText = pagesText.join('\n');
+    const parsed = ctx.runJson('parseShareworksText(__fullText)');
+    delete ctx.sandbox.__fullText;
+
+    // 2 sales on page 1; cash-only withdrawal on page 2 must be ignored
+    assert.equal(parsed.length, 2);
+
+    assert.equal(parsed[0].type, 'SELL');
+    assert.equal(parsed[0].date, '2025-10-18');
+    approx(parsed[0].qty, 1250);
+    approx(parsed[0].price, 118.4256);
+    assert.equal(parsed[0].desc, 'Shareworks Sale (WRC0001001)');
+
+    assert.equal(parsed[1].type, 'SELL');
+    assert.equal(parsed[1].date, '2026-01-22');
+    approx(parsed[1].qty, 180);
+    approx(parsed[1].price, 134.6125);
+    assert.equal(parsed[1].desc, 'Shareworks Sale (WRC0001002)');
+
+    ctx.sandbox.__parsed = parsed;
+    const summary = ctx.runJson(`(() => {
+        state.transactions = [
+            { id: 'v0', date: '2025-01-15', type: 'VEST', qty: 2000, price: 100.00, desc: 'RSU-BASE-2025' }
+        ];
+        state.usdPlnRate = 4.00;
+        const m1 = mergeTransactions(__parsed);
+        const m2 = mergeTransactions(__parsed);
+        const fifo = calculateFIFO();
+        return { m1, m2, fifo };
+    })()`);
+    delete ctx.sandbox.__parsed;
+
+    assert.deepEqual(summary.m1, { addedCount: 2, skippedCount: 0 });
+    assert.deepEqual(summary.m2, { addedCount: 0, skippedCount: 2 });
+    assert.equal(summary.fifo.warnings.length, 0);
+    assert.equal(summary.fifo.openLots.length, 1);
+    approx(summary.fifo.openLots[0].remainingQty, 570);
+
+    assert.equal(summary.fifo.salesHistory.length, 2);
+    approx(summary.fifo.salesHistory[0].proceeds, 148032.00);
+    approx(summary.fifo.salesHistory[0].taxUsd, 28126.08);
+    approx(summary.fifo.salesHistory[0].gainVsFmv, 23032.00);
+    approx(summary.fifo.salesHistory[1].proceeds, 24230.25);
+    approx(summary.fifo.salesHistory[1].taxUsd, 4603.7475);
+    approx(summary.fifo.salesHistory[1].gainVsFmv, 6230.25);
+});
+
+test('parses mixed Share Units - Release and Withdrawal sale blocks in a single statement', () => {
+    const ctx = loadAppContext();
+    ctx.sandbox.__mixedText = `Share Units - Release (RBE0009001)
+Grant Name:\tRSU-MIXED-2025\tRelease Method:\tSell enough shares
+Release Price:\t$98.50 USD\tNumber of Restricted Awards Disbursed:\t100
+Release Date:\t10-Jun-2025\tGross Release Value:\t$9,850.00 USD
+
+Withdrawal on October 18, 2025
+Reference Number:\tWRC0009001\tWithdrawal Type:\tAd Hoc
+Settlement Date:\t20-Oct-2025\tMarket Price Per Unit:\t$118.425600 USD
+Delivery Method:\tWire to bank account\tShares Sold:\t40`;
+
+    const parsed = ctx.runJson('parseShareworksText(__mixedText)');
+    delete ctx.sandbox.__mixedText;
+
+    assert.equal(parsed.length, 2);
+    assert.equal(parsed[0].type, 'VEST');
+    assert.equal(parsed[0].date, '2025-06-10');
+    approx(parsed[0].qty, 100);
+    approx(parsed[0].price, 98.50);
+    assert.equal(parsed[0].desc, 'RSU-MIXED-2025');
+
+    assert.equal(parsed[1].type, 'SELL');
+    assert.equal(parsed[1].date, '2025-10-18');
+    approx(parsed[1].qty, 40);
+    approx(parsed[1].price, 118.4256);
+    assert.equal(parsed[1].desc, 'Shareworks Sale (WRC0009001)');
+});
+
 test('parses cell-per-line pasted tables (with and without headers) and classic confirmations', () => {
     const ctx = loadAppContext();
 

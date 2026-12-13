@@ -17,7 +17,7 @@ Aplikacja webowa działająca w **100% lokalnie (offline-first)** do analizy por
 
 ## Najważniejsze funkcje
 
-- **Lokalny import całych raportów PDF (PDF.js)**: Wgraj pojedyncze potwierdzenie lub wielostronicowy raport *Statement of Account* PDF z Shareworks (kliknięciem albo metodą *drag & drop*, także wiele plików naraz). Wszystkie strony są parsowane lokalnie w przeglądarce z automatycznym wyłapaniem sekcji *Release* (vesting) i *Sale* (sprzedaż).
+- **Lokalny import całych raportów PDF (PDF.js)**: Wgraj pojedyncze potwierdzenie lub wielostronicowy raport *Statement of Account* PDF z Shareworks (kliknięciem albo metodą *drag & drop*, także wiele plików naraz). Wszystkie strony są parsowane lokalnie w przeglądarce z automatycznym wyłapaniem sekcji *Release* (vesting) oraz *Sale* / *Withdrawal on* (sprzedaż).
 - **Wykrywanie duplikatów**: Ponowne wgranie tego samego raportu PDF, tekstu lub pliku CSV automatycznie pomija już zapisane transakcje (`mergeTransactions`).
 - **Wycena na żywo (USD i PLN)**: Zmiana aktualnej ceny akcji oraz kursu `USD/PLN` w górnym pasku natychmiast przelicza cały dashboard bez przeładowania strony.
 - **4 karty KPI**:
@@ -70,14 +70,14 @@ Number of Restricted Awards Disbursed: 25
 
 ## Testy
 
-Repozytorium zawiera zestaw testów automatycznych opartych o wbudowany runner Node.js (`node:test`) oraz zanonimizowany, 4-kolumnowy plik testowy PDF odzwierciedlający strukturę raportów *Share Units - Release* i *Sale* z Shareworks:
+Repozytorium zawiera zestaw testów automatycznych opartych o wbudowany runner Node.js (`node:test`) oraz zanonimizowane, 4-kolumnowe pliki testowe PDF odzwierciedlające strukturę raportów *Share Units - Release* i *Withdrawal / Sale* z Shareworks:
 
 ```bash
 node --test
 ```
 
-- [`tests/app.test.mjs`](tests/app.test.mjs) — testy parsera binarnego PDF (przez lokalną bibliotekę `PDF.js`), rekonstrukcji wierszy tabel 4-kolumnowych, deduplikacji do 6 miejsc po przecinku, silnika FIFO, eksportu/importu CSV oraz polityki CSP/offline.
-- [`tests/fixtures/shareworks_release_table.pdf`](tests/fixtures/shareworks_release_table.pdf) — fikcyjny plik testowy PDF (można go też wgrać bezpośrednio w przeglądarce w zakładce **Import PDF**), generowany skryptem [`tests/generate-fixture-pdf.mjs`](tests/generate-fixture-pdf.mjs).
+- [`tests/app.test.mjs`](tests/app.test.mjs) — testy parserów binarnych PDF (przez lokalną bibliotekę `PDF.js`), rekonstrukcji wierszy tabel 4-kolumnowych, deduplikacji do 6 miejsc po przecinku, silnika FIFO, eksportu/importu CSV oraz polityki CSP/offline.
+- [`tests/fixtures/shareworks_release_table.pdf`](tests/fixtures/shareworks_release_table.pdf) oraz [`tests/fixtures/shareworks_withdrawal_sale.pdf`](tests/fixtures/shareworks_withdrawal_sale.pdf) — fikcyjne pliki testowe PDF (można je wgrać bezpośrednio w przeglądarce w zakładce **Import PDF**), generowane skryptem [`tests/generate-fixture-pdf.mjs`](tests/generate-fixture-pdf.mjs).
 
 ## Zastrzeżenie
 
