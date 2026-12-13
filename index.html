@@ -1,0 +1,1458 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Analizator RSU Shareworks (FIFO)</title>
+    <meta name="description" content="Jednoplikowy kalkulator RSU Shareworks z rozliczaniem partii metodą FIFO i szacowaniem polskiego podatku Belki 19%.">
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Google Fonts: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        .tabular-nums {
+            font-variant-numeric: tabular-nums;
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-900 font-sans antialiased min-h-screen flex flex-col">
+
+    <!-- Powiadomienia Toast -->
+    <div id="toast-container" aria-live="polite" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full px-4 sm:px-0 pointer-events-none"></div>
+
+    <!-- Modal potwierdzenia czyszczenia danych -->
+    <div id="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
+        <div class="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 border border-slate-200">
+            <h3 id="confirm-modal-title" class="text-lg font-bold text-slate-900 mb-2">Wyczyścić wszystkie dane?</h3>
+            <p class="text-sm text-slate-600 mb-6">
+                Ta operacja usunie wszystkie wprowadzone vestingi i sprzedaże z pamięci przeglądarki. Jeśli chcesz zachować kopię, najpierw użyj przycisku „Eksportuj CSV”.
+            </p>
+            <div class="flex justify-end gap-3">
+                <button id="modal-cancel-btn" type="button" class="px-4 py-2 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition">
+                    Anuluj
+                </button>
+                <button id="modal-confirm-btn" type="button" class="px-4 py-2 text-sm font-medium text-white bg-rose-600 hover:bg-rose-700 rounded-xl transition">
+                    Tak, wyczyść wszystko
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Górny pasek nawigacyjny i konfiguracyjny -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4">
+            <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                <!-- Logo i tytuł -->
+                <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-xl bg-slate-900 text-white flex items-center justify-center font-bold text-lg shadow-sm shrink-0">
+                        RSU
+                    </div>
+                    <div>
+                        <h1 class="text-lg sm:text-xl font-bold text-slate-900 leading-tight">Analizator RSU Shareworks</h1>
+                        <p class="text-xs text-slate-500">Rozliczanie partii metodą FIFO • Podatek 19% (PL)</p>
+                    </div>
+                </div>
+
+                <!-- Pola cenowe i akcje -->
+                <div class="flex flex-wrap items-center gap-3">
+                    <!-- Aktualna cena akcji -->
+                    <div class="flex items-center bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 focus-within:ring-2 focus-within:ring-slate-900 focus-within:border-slate-900 transition">
+                        <label for="current-price" class="text-xs font-medium text-slate-500 mr-2 whitespace-nowrap">Cena akcji (USD):</label>
+                        <span class="text-sm font-semibold text-slate-400 mr-0.5">$</span>
+                        <input type="number" id="current-price" step="0.01" min="0" value="125.00"
+                            class="w-24 bg-transparent text-sm font-bold text-slate-900 tabular-nums focus:outline-none">
+                    </div>
+
+                    <!-- Kurs USD/PLN -->
+                    <div class="flex items-center bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 focus-within:ring-2 focus-within:ring-slate-900 focus-within:border-slate-900 transition">
+                        <label for="usd-pln-rate" class="text-xs font-medium text-slate-500 mr-2 whitespace-nowrap">USD/PLN:</label>
+                        <input type="number" id="usd-pln-rate" step="0.01" min="0.01" value="4.00"
+                            class="w-16 bg-transparent text-sm font-bold text-slate-900 tabular-nums focus:outline-none">
+                        <span class="text-xs font-medium text-slate-400 ml-1">zł</span>
+                    </div>
+
+                    <!-- Przyciski akcji -->
+                    <div class="flex items-center gap-2 ml-auto sm:ml-0">
+                        <button id="btn-load-sample" type="button" class="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl transition shadow-sm">
+                            Załaduj przykładowe
+                        </button>
+                        <button id="btn-export-csv" type="button" class="px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-xl transition shadow-sm">
+                            Eksportuj CSV
+                        </button>
+                        <button id="btn-clear-data" type="button" class="px-3 py-2 text-xs font-medium text-rose-600 bg-rose-50 border border-rose-200 hover:bg-rose-100 rounded-xl transition">
+                            Wyczyść
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- Główna zawartość -->
+    <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6 flex-1 w-full">
+
+        <!-- Ostrzeżenie FIFO (ukryte domyślnie) -->
+        <div id="fifo-warning" role="alert" class="hidden bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-start gap-3">
+            <svg class="w-5 h-5 text-amber-600 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"></path>
+            </svg>
+            <div class="text-sm text-amber-800">
+                <p class="font-semibold">Uwaga na spójność danych (FIFO)</p>
+                <p id="fifo-warning-text" class="mt-0.5"></p>
+            </div>
+        </div>
+
+        <!-- Karty KPI (Dashboard) -->
+        <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" aria-label="Podsumowanie portfela RSU">
+            <!-- KPI 1: Posiadane akcje -->
+            <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm flex flex-col justify-between">
+                <div class="flex items-center justify-between mb-2">
+                    <span class="text-xs font-semibold uppercase tracking-wider text-slate-500">Posiadane akcje</span>
+                    <span class="text-xs font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 tabular-nums" id="kpi-open-lots-count">0 lotów</span>
+                </div>
+                <div>
+                    <div class="text-2xl font-bold text-slate-900 tabular-nums" id="kpi-shares-held">0 szt.</div>
+                    <div class="text-sm font-medium text-slate-600 mt-1 tabular-nums">
+                        Wartość: <span class="font-semibold text-slate-900" id="kpi-current-value">$0.00</span>
+                    </div>
+                    <div class="text-xs text-slate-400 mt-0.5 tabular-nums" id="kpi-current-value-pln">0,00 zł</div>
+                </div>
+            </div>
+
+            <!-- KPI 2: Niezrealizowany wynik vs FMV -->
+            <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm flex flex-col justify-between">
+                <div class="flex items-center justify-between mb-2">
+                    <span class="text-xs font-semibold uppercase tracking-wider text-slate-500">Wynik otwartych (vs FMV)</span>
+                    <span class="text-xs font-semibold px-2 py-0.5 rounded-full tabular-nums" id="kpi-unrealized-pct-badge">0.00%</span>
+                </div>
+                <div>
+                    <div class="text-2xl font-bold tabular-nums" id="kpi-unrealized-usd">$0.00</div>
+                    <div class="text-xs text-slate-400 mt-0.5 tabular-nums" id="kpi-unrealized-pln">0,00 zł</div>
+                    <div class="text-xs text-slate-500 mt-1 tabular-nums">
+                        Wartość w dniu vestingu: <span class="font-medium text-slate-700" id="kpi-cost-basis">$0.00</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- KPI 3: Podział Na plusie vs Na minusie -->
+            <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm flex flex-col justify-between">
+                <span class="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">Podział obecnych akcji</span>
+                <div class="space-y-2.5">
+                    <div class="space-y-1.5">
+                        <div class="flex items-center justify-between text-sm">
+                            <span class="flex items-center gap-1.5 text-emerald-700 font-medium">
+                                <span class="w-2 h-2 rounded-full bg-emerald-500"></span> Na plusie
+                            </span>
+                            <div class="text-right tabular-nums">
+                                <span class="font-bold text-slate-900" id="kpi-profit-shares">0 szt.</span>
+                                <span class="text-xs text-slate-500 ml-1" id="kpi-profit-val">($0.00)</span>
+                            </div>
+                        </div>
+                        <div class="flex items-center justify-between text-sm">
+                            <span class="flex items-center gap-1.5 text-rose-700 font-medium">
+                                <span class="w-2 h-2 rounded-full bg-rose-500"></span> Na minusie
+                            </span>
+                            <div class="text-right tabular-nums">
+                                <span class="font-bold text-slate-900" id="kpi-loss-shares">0 szt.</span>
+                                <span class="text-xs text-slate-500 ml-1" id="kpi-loss-val">($0.00)</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden flex" aria-hidden="true">
+                        <div id="kpi-split-profit-bar" class="h-full bg-emerald-500 transition-all duration-300" style="width: 0%"></div>
+                        <div id="kpi-split-loss-bar" class="h-full bg-rose-500 transition-all duration-300" style="width: 0%"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- KPI 4: Zrealizowana sprzedaż i podatek 19% -->
+            <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm flex flex-col justify-between">
+                <div class="flex items-center justify-between mb-2">
+                    <span class="text-xs font-semibold uppercase tracking-wider text-slate-500">Sprzedaż &amp; Podatek 19%</span>
+                    <span class="text-xs font-medium text-slate-500 tabular-nums" id="kpi-sold-shares">0 szt.</span>
+                </div>
+                <div>
+                    <div class="text-lg font-bold text-slate-900 tabular-nums" id="kpi-realized-proceeds">$0.00</div>
+                    <div class="text-xs text-slate-500 mt-1 flex flex-col gap-0.5 tabular-nums">
+                        <span>Wynik vs FMV: <strong id="kpi-realized-vs-fmv">$0.00</strong></span>
+                        <span>Podatek 19%: <strong class="text-slate-800" id="kpi-tax-usd">$0.00</strong> (<span id="kpi-tax-pln">0,00 zł</span>)</span>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Panel wprowadzania danych + Wykres -->
+        <section class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <!-- Panel wprowadzania danych (5 kolumn) -->
+            <div class="lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+                <div class="border-b border-slate-200 bg-slate-50/70 px-4 pt-3">
+                    <div class="flex gap-1" role="tablist" aria-label="Metody dodawania transakcji">
+                        <button type="button" role="tab" aria-selected="true" aria-controls="form-manual"
+                            class="tab-btn active px-3 py-2 text-xs sm:text-sm font-semibold rounded-t-xl border-b-2 border-slate-900 text-slate-900 bg-white transition" data-tab="manual">
+                            Dodaj ręcznie
+                        </button>
+                        <button type="button" role="tab" aria-selected="false" aria-controls="tab-paste"
+                            class="tab-btn px-3 py-2 text-xs sm:text-sm font-medium rounded-t-xl border-b-2 border-transparent text-slate-500 hover:text-slate-800 transition" data-tab="paste">
+                            Wklej z Shareworks
+                        </button>
+                        <button type="button" role="tab" aria-selected="false" aria-controls="tab-csv"
+                            class="tab-btn px-3 py-2 text-xs sm:text-sm font-medium rounded-t-xl border-b-2 border-transparent text-slate-500 hover:text-slate-800 transition" data-tab="csv">
+                            Import CSV
+                        </button>
+                    </div>
+                </div>
+
+                <div class="p-5 flex-1">
+                    <!-- Zakładka 1: Dodaj ręcznie -->
+                    <form id="form-manual" role="tabpanel" class="tab-content space-y-4">
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label for="manual-type" class="block text-xs font-medium text-slate-600 mb-1">Typ operacji</label>
+                                <select id="manual-type" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-medium focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900">
+                                    <option value="VEST">Vesting (Release)</option>
+                                    <option value="SELL">Sprzedaż (Sale)</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label for="manual-date" class="block text-xs font-medium text-slate-600 mb-1">Data</label>
+                                <input type="date" id="manual-date" required class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900">
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label for="manual-qty" class="block text-xs font-medium text-slate-600 mb-1">Liczba akcji (szt.)</label>
+                                <input type="number" id="manual-qty" step="any" min="0.000001" placeholder="np. 25" required class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm tabular-nums focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900">
+                            </div>
+                            <div>
+                                <label for="manual-price" class="block text-xs font-medium text-slate-600 mb-1">Cena w USD (FMV / Sale)</label>
+                                <input type="number" id="manual-price" step="0.0001" min="0" placeholder="np. 100.00" required class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm tabular-nums focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900">
+                            </div>
+                        </div>
+
+                        <div>
+                            <label for="manual-desc" class="block text-xs font-medium text-slate-600 mb-1">Opis / Grant (opcjonalnie)</label>
+                            <input type="text" id="manual-desc" placeholder="np. RSU-GRANT-2025" class="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900">
+                        </div>
+
+                        <button type="submit" class="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-xl transition shadow-sm">
+                            Dodaj transakcję
+                        </button>
+                    </form>
+
+                    <!-- Zakładka 2: Wklej z Shareworks -->
+                    <div id="tab-paste" role="tabpanel" class="tab-content hidden space-y-3">
+                        <p class="text-xs text-slate-500">
+                            Wklej surowy tekst potwierdzenia z Shareworks (zawierający np. <code class="bg-slate-100 px-1 rounded">Release Date</code>, <code class="bg-slate-100 px-1 rounded">Release Price</code>, <code class="bg-slate-100 px-1 rounded">Quantity Released</code>) lub proste wiersze CSV (<code class="bg-slate-100 px-1 rounded">YYYY-MM-DD, VEST/SELL, ilość, cena</code>). Obsługiwane jest wklejenie wielu potwierdzeń naraz.
+                        </p>
+                        <textarea id="paste-input" rows="6" aria-label="Tekst z Shareworks lub wiersze CSV" placeholder="Przykład:&#10;Grant Name: RSU-GRANT-2025&#10;Release Date: 15-Nov-2025&#10;Release Price: $100.00 USD&#10;Number of Restricted Awards Disbursed: 25"
+                            class="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs font-mono focus:bg-white focus:outline-none focus:ring-2 focus:ring-slate-900"></textarea>
+                        <button id="btn-parse-paste" type="button" class="w-full py-2.5 px-4 bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold rounded-xl transition shadow-sm">
+                            Przetwórz i dodaj
+                        </button>
+                    </div>
+
+                    <!-- Zakładka 3: Import CSV -->
+                    <div id="tab-csv" role="tabpanel" class="tab-content hidden space-y-4">
+                        <div class="bg-slate-50 rounded-xl p-3 border border-slate-200 text-xs text-slate-600 space-y-1">
+                            <p class="font-semibold text-slate-800">Wymagany format pliku CSV:</p>
+                            <code class="block bg-white p-2 rounded-lg border border-slate-200 text-[11px] font-mono text-slate-800">
+                                Data,Typ,Ilosc,Cena,Opis<br>
+                                2025-11-15,VEST,25,100.00,RSU-GRANT-2025<br>
+                                2026-02-20,SELL,10,125.00,Sprzedaż
+                            </code>
+                            <p class="text-[11px] text-slate-500">Obsługiwane typy: <strong>VEST</strong> (lub RELEASE) oraz <strong>SELL</strong> (lub SALE), separator <code class="bg-white px-1 rounded">,</code> <code class="bg-white px-1 rounded">;</code> lub tabulator.</p>
+                        </div>
+                        <div>
+                            <label id="csv-dropzone" class="block w-full cursor-pointer rounded-xl border-2 border-dashed border-slate-300 hover:border-slate-400 bg-slate-50 hover:bg-slate-100/70 transition p-6 text-center">
+                                <span class="text-sm font-semibold text-slate-700 block">Wybierz lub upuść plik .CSV</span>
+                                <span class="text-xs text-slate-500 mt-1 block">Kliknij lub przeciągnij plik tutaj, aby załadować historię transakcji</span>
+                                <input type="file" id="csv-file-input" accept=".csv,text/csv" class="hidden">
+                            </label>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Wykres wyników otwartych lotów (7 kolumn) -->
+            <div class="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-col">
+                <div class="flex items-center justify-between mb-4">
+                    <div>
+                        <h2 class="text-base font-bold text-slate-900">Zysk / Strata otwartych lotów (USD)</h2>
+                        <p class="text-xs text-slate-500">Porównanie aktualnej ceny akcji z ceną vestingu (FMV) dla każdej pozostałej partii</p>
+                    </div>
+                </div>
+                <div class="relative flex-1 min-h-[240px] w-full">
+                    <canvas id="lots-chart"></canvas>
+                </div>
+            </div>
+        </section>
+
+        <!-- Tabela 1: Otwarte loty -->
+        <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                    <h2 class="text-base font-bold text-slate-900">Otwarte loty (Akcje, które nadal masz)</h2>
+                    <p class="text-xs text-slate-500">Stan po rozliczeniu wszystkich sprzedaży metodą FIFO</p>
+                </div>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                    <thead>
+                        <tr class="bg-slate-50 text-xs font-semibold text-slate-500 uppercase tracking-wider border-b border-slate-200">
+                            <th class="px-5 py-3">Data vestingu</th>
+                            <th class="px-5 py-3">Opis / Grant</th>
+                            <th class="px-5 py-3 text-right">Otrzymano</th>
+                            <th class="px-5 py-3 text-right">Pozostało</th>
+                            <th class="px-5 py-3 text-right">Cena FMV</th>
+                            <th class="px-5 py-3 text-right">Aktualna wartość</th>
+                            <th class="px-5 py-3 text-right">Wynik (USD)</th>
+                            <th class="px-5 py-3 text-right">Wynik (%)</th>
+                            <th class="px-5 py-3 text-center">Status</th>
+                        </tr>
+                    </thead>
+                    <tbody id="table-open-lots" class="divide-y divide-slate-100 text-sm">
+                        <!-- Wypełniane przez JS -->
+                    </tbody>
+                    <tfoot id="tfoot-open-lots" class="bg-slate-50/90 border-t border-slate-200 text-sm font-semibold">
+                        <!-- Wypełniane przez JS -->
+                    </tfoot>
+                </table>
+            </div>
+        </section>
+
+        <!-- Tabela 2: Historia sprzedaży (FIFO) -->
+        <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="px-5 py-4 border-b border-slate-200">
+                <h2 class="text-base font-bold text-slate-900">Historia sprzedaży (Rozliczenie FIFO)</h2>
+                <p class="text-xs text-slate-500">Podatek 19% (Belki) liczony od całego przychodu ze sprzedaży (koszt nabycia RSU = 0 zł)</p>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                    <thead>
+                        <tr class="bg-slate-50 text-xs font-semibold text-slate-500 uppercase tracking-wider border-b border-slate-200">
+                            <th class="px-5 py-3">Data sprzedaży</th>
+                            <th class="px-5 py-3 text-right">Ilość</th>
+                            <th class="px-5 py-3 text-right">Cena sprzedaży</th>
+                            <th class="px-5 py-3 text-right">Przychód (USD)</th>
+                            <th class="px-5 py-3 text-right">Podatek 19% (USD / PLN)</th>
+                            <th class="px-5 py-3 text-right">Śr. FMV zdjętych lotów</th>
+                            <th class="px-5 py-3 text-right">Wynik vs FMV</th>
+                        </tr>
+                    </thead>
+                    <tbody id="table-sales-history" class="divide-y divide-slate-100 text-sm">
+                        <!-- Wypełniane przez JS -->
+                    </tbody>
+                    <tfoot id="tfoot-sales-history" class="bg-slate-50/90 border-t border-slate-200 text-sm font-semibold">
+                        <!-- Wypełniane przez JS -->
+                    </tfoot>
+                </table>
+            </div>
+        </section>
+
+        <!-- Tabela 3: Wszystkie wprowadzone transakcje -->
+        <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+                <div>
+                    <h2 class="text-base font-bold text-slate-900">Wszystkie wprowadzone transakcje</h2>
+                    <p class="text-xs text-slate-500">Chronologiczna lista wpisów źródłowych</p>
+                </div>
+                <span class="text-xs font-medium text-slate-500 tabular-nums" id="total-tx-count">0 wpisów</span>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse">
+                    <thead>
+                        <tr class="bg-slate-50 text-xs font-semibold text-slate-500 uppercase tracking-wider border-b border-slate-200">
+                            <th class="px-5 py-3">Data</th>
+                            <th class="px-5 py-3">Typ</th>
+                            <th class="px-5 py-3">Opis / Grant</th>
+                            <th class="px-5 py-3 text-right">Ilość (szt.)</th>
+                            <th class="px-5 py-3 text-right">Cena (USD)</th>
+                            <th class="px-5 py-3 text-right">Wartość (USD)</th>
+                            <th class="px-5 py-3 text-center">Akcja</th>
+                        </tr>
+                    </thead>
+                    <tbody id="table-all-tx" class="divide-y divide-slate-100 text-sm">
+                        <!-- Wypełniane przez JS -->
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- Stopka -->
+    <footer class="bg-white border-t border-slate-200 py-4 mt-8">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center text-xs text-slate-400">
+            Dane są przechowywane wyłącznie lokalnie w Twojej przeglądarce (localStorage). Narzędzie ma charakter pomocniczy i nie stanowi porady podatkowej.
+        </div>
+    </footer>
+
+    <script>
+        // ==========================================
+        // STAN APLIKACJI I DANE PRZYKŁADOWE
+        // ==========================================
+        const STORAGE_KEY = 'rsu_shareworks_analyzer_v1';
+        let chartInstance = null;
+        let currentLotsForChart = [];
+        let idCounter = 0;
+
+        const SAMPLE_TRANSACTIONS = [
+            { id: 's1', date: '2025-02-15', type: 'VEST', qty: 20, price: 85.00, desc: 'RSU-GRANT-2024' },
+            { id: 's2', date: '2025-05-15', type: 'VEST', qty: 25, price: 110.00, desc: 'RSU-GRANT-2024' },
+            { id: 's3', date: '2025-08-15', type: 'VEST', qty: 30, price: 135.00, desc: 'RSU-GRANT-2025' },
+            { id: 's4', date: '2025-10-10', type: 'SELL', qty: 30, price: 125.00, desc: 'Sprzedaż częściowa' },
+            { id: 's5', date: '2025-11-15', type: 'VEST', qty: 25, price: 95.00, desc: 'RSU-GRANT-2025' },
+            { id: 's6', date: '2026-02-15', type: 'VEST', qty: 20, price: 140.00, desc: 'RSU-GRANT-2025' },
+            { id: 's7', date: '2026-04-05', type: 'SELL', qty: 10, price: 118.00, desc: 'Sprzedaż na wydatki' }
+        ];
+
+        let state = {
+            currentPrice: 125.00,
+            usdPlnRate: 4.00,
+            transactions: []
+        };
+
+        // ==========================================
+        // POMOCNICZE FUNKCJE FORMATOWANIA I UI
+        // ==========================================
+        function normalizeZero(val, eps = 0.005) {
+            if (!Number.isFinite(val) || Math.abs(val) < eps) return 0;
+            return val;
+        }
+
+        function formatUSD(val) {
+            const v = normalizeZero(val);
+            const sign = v < 0 ? '-' : '';
+            return sign + '$' + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        }
+
+        function formatSignedUSD(val) {
+            const v = normalizeZero(val);
+            return (v > 0 ? '+' : '') + formatUSD(v);
+        }
+
+        function formatPLN(val) {
+            const v = normalizeZero(val);
+            return v.toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' zł';
+        }
+
+        function formatSignedPLN(val) {
+            const v = normalizeZero(val);
+            return (v > 0 ? '+' : '') + formatPLN(v);
+        }
+
+        function formatQty(val) {
+            if (!Number.isFinite(val) || Math.abs(val) < 1e-9) return '0';
+            return Number(val.toFixed(6)).toLocaleString('pl-PL', { maximumFractionDigits: 6 });
+        }
+
+        function formatPct(val) {
+            const v = normalizeZero(val);
+            const sign = v > 0 ? '+' : '';
+            return sign + v.toFixed(2) + '%';
+        }
+
+        function pluralizePL(n, one, few, many) {
+            const abs = Math.abs(Math.trunc(n));
+            if (abs === 1) return one;
+            const mod10 = abs % 10;
+            const mod100 = abs % 100;
+            if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
+            return many;
+        }
+
+        function generateId() {
+            idCounter += 1;
+            return 'tx_' + Date.now() + '_' + idCounter + '_' + Math.random().toString(36).slice(2, 6);
+        }
+
+        function escapeHtml(str) {
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        function showToast(message, type = 'success') {
+            const container = document.getElementById('toast-container');
+            if (!container) return;
+            const toast = document.createElement('div');
+            const bgClass = type === 'error' ? 'bg-rose-600' : (type === 'warning' ? 'bg-amber-600' : 'bg-slate-900');
+            toast.className = `${bgClass} text-white text-xs sm:text-sm font-medium px-4 py-3 rounded-xl shadow-lg pointer-events-auto transition-all duration-300 opacity-0 translate-y-2`;
+            toast.textContent = message;
+            container.appendChild(toast);
+
+            requestAnimationFrame(() => {
+                toast.classList.remove('opacity-0', 'translate-y-2');
+            });
+
+            setTimeout(() => {
+                toast.classList.add('opacity-0', 'translate-y-2');
+                setTimeout(() => toast.remove(), 300);
+            }, 3500);
+        }
+
+        // ==========================================
+        // ZAPIS / ODCZYT LOCALSTORAGE
+        // ==========================================
+        function saveState() {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+            } catch (e) {
+                console.error('Błąd zapisu do localStorage:', e);
+            }
+        }
+
+        function loadState() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEY);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    state.currentPrice = typeof parsed.currentPrice === 'number' && parsed.currentPrice >= 0 ? parsed.currentPrice : 125.00;
+                    state.usdPlnRate = typeof parsed.usdPlnRate === 'number' && parsed.usdPlnRate >= 0 ? parsed.usdPlnRate : 4.00;
+                    state.transactions = Array.isArray(parsed.transactions) ? parsed.transactions : [];
+                } else {
+                    // Pierwsze uruchomienie – ładujemy dane przykładowe
+                    state.transactions = JSON.parse(JSON.stringify(SAMPLE_TRANSACTIONS));
+                    saveState();
+                }
+            } catch (e) {
+                console.error('Błąd odczytu localStorage:', e);
+                state.transactions = JSON.parse(JSON.stringify(SAMPLE_TRANSACTIONS));
+            }
+
+            const priceInput = document.getElementById('current-price');
+            const rateInput = document.getElementById('usd-pln-rate');
+            if (priceInput) priceInput.value = state.currentPrice;
+            if (rateInput) rateInput.value = state.usdPlnRate;
+        }
+
+        // ==========================================
+        // SILNIK OBLICZENIOWY FIFO
+        // ==========================================
+        function calculateFIFO() {
+            // Sortowanie chronologiczne; w tym samym dniu VEST przed SELL, z zachowaniem kolejności wpisów
+            const sorted = state.transactions
+                .map((tx, idx) => ({ ...tx, _idx: idx }))
+                .sort((a, b) => {
+                    if (a.date !== b.date) return a.date.localeCompare(b.date);
+                    if (a.type !== b.type) return a.type === 'VEST' ? -1 : 1;
+                    return a._idx - b._idx;
+                });
+
+            const lots = [];
+            const salesHistory = [];
+            const warnings = [];
+
+            for (const tx of sorted) {
+                if (tx.type === 'VEST') {
+                    lots.push({
+                        id: tx.id,
+                        date: tx.date,
+                        desc: tx.desc || 'RSU Release',
+                        initialQty: tx.qty,
+                        remainingQty: tx.qty,
+                        fmv: tx.price
+                    });
+                } else if (tx.type === 'SELL') {
+                    let qtyToSell = tx.qty;
+                    let totalFmvCost = 0;
+                    let matchedQty = 0;
+                    const consumedLots = [];
+
+                    for (const lot of lots) {
+                        if (qtyToSell <= 1e-9) break;
+                        if (lot.remainingQty <= 1e-9) continue;
+
+                        const take = Math.min(lot.remainingQty, qtyToSell);
+                        lot.remainingQty -= take;
+                        qtyToSell -= take;
+                        matchedQty += take;
+                        totalFmvCost += take * lot.fmv;
+                        consumedLots.push({ date: lot.date, qty: take, fmv: lot.fmv });
+                    }
+
+                    if (qtyToSell > 1e-6) {
+                        warnings.push(`Sprzedaż z dnia ${tx.date} (${formatQty(tx.qty)} szt.) przekracza liczbę dostępnych akcji o ${formatQty(qtyToSell)} szt.`);
+                    }
+
+                    const proceeds = tx.qty * tx.price;
+                    const avgFmv = matchedQty > 0 ? totalFmvCost / matchedQty : 0;
+                    const gainVsFmv = proceeds - totalFmvCost;
+                    const taxUsd = proceeds * 0.19;
+                    const taxPln = taxUsd * state.usdPlnRate;
+
+                    salesHistory.push({
+                        id: tx.id,
+                        date: tx.date,
+                        qty: tx.qty,
+                        salePrice: tx.price,
+                        proceeds,
+                        taxUsd,
+                        taxPln,
+                        avgFmv,
+                        totalFmvCost,
+                        matchedQty,
+                        consumedLots,
+                        gainVsFmv,
+                        unmatchedQty: qtyToSell > 1e-6 ? qtyToSell : 0
+                    });
+                }
+            }
+
+            const openLots = lots.filter(l => l.remainingQty > 1e-6);
+            return { openLots, salesHistory, sortedTransactions: sorted, warnings };
+        }
+
+        // ==========================================
+        // RENDEROWANIE INTERFEJSU
+        // ==========================================
+        function render() {
+            const { openLots, salesHistory, sortedTransactions, warnings } = calculateFIFO();
+            const currentPrice = state.currentPrice || 0;
+            const usdPlnRate = state.usdPlnRate || 0;
+
+            // 1. Ostrzeżenia FIFO
+            const warnBox = document.getElementById('fifo-warning');
+            if (warnings.length > 0) {
+                warnBox.classList.remove('hidden');
+                document.getElementById('fifo-warning-text').textContent = warnings.join(' ');
+            } else {
+                warnBox.classList.add('hidden');
+            }
+
+            // 2. Obliczenia KPI
+            let totalSharesHeld = 0;
+            let totalInitialOpenQty = 0;
+            let totalCurrentVal = 0;
+            let totalCostBasis = 0;
+            let profitShares = 0, profitVal = 0;
+            let lossShares = 0, lossVal = 0;
+
+            const enrichedOpenLots = openLots.map(lot => {
+                const currentVal = lot.remainingQty * currentPrice;
+                const costBasis = lot.remainingQty * lot.fmv;
+                const gainUsd = currentVal - costBasis;
+                const gainPct = costBasis > 0 ? (gainUsd / costBasis) * 100 : 0;
+                const isProfit = gainUsd >= -1e-6;
+
+                totalSharesHeld += lot.remainingQty;
+                totalInitialOpenQty += lot.initialQty;
+                totalCurrentVal += currentVal;
+                totalCostBasis += costBasis;
+
+                if (isProfit) {
+                    profitShares += lot.remainingQty;
+                    profitVal += currentVal;
+                } else {
+                    lossShares += lot.remainingQty;
+                    lossVal += currentVal;
+                }
+
+                return { ...lot, currentVal, costBasis, gainUsd, gainPct, isProfit };
+            });
+
+            const totalUnrealizedUsd = totalCurrentVal - totalCostBasis;
+            const totalUnrealizedPct = totalCostBasis > 0 ? (totalUnrealizedUsd / totalCostBasis) * 100 : 0;
+
+            let totalSoldShares = 0;
+            let totalProceeds = 0;
+            let totalRealizedVsFmv = 0;
+            let totalTaxUsd = 0;
+            let totalTaxPln = 0;
+            let totalMatchedQty = 0;
+            let totalMatchedFmvCost = 0;
+
+            for (const s of salesHistory) {
+                totalSoldShares += s.qty;
+                totalProceeds += s.proceeds;
+                totalRealizedVsFmv += s.gainVsFmv;
+                totalTaxUsd += s.taxUsd;
+                totalTaxPln += s.taxPln;
+                totalMatchedQty += s.matchedQty;
+                totalMatchedFmvCost += s.totalFmvCost;
+            }
+
+            // Aktualizacja kart KPI
+            document.getElementById('kpi-open-lots-count').textContent =
+                `${enrichedOpenLots.length} ${pluralizePL(enrichedOpenLots.length, 'lot', 'loty', 'lotów')}`;
+            document.getElementById('kpi-shares-held').textContent = `${formatQty(totalSharesHeld)} szt.`;
+            document.getElementById('kpi-current-value').textContent = formatUSD(totalCurrentVal);
+            document.getElementById('kpi-current-value-pln').textContent = formatPLN(totalCurrentVal * usdPlnRate);
+
+            const unrealEl = document.getElementById('kpi-unrealized-usd');
+            const unrealBadge = document.getElementById('kpi-unrealized-pct-badge');
+            const normalizedUnreal = normalizeZero(totalUnrealizedUsd);
+            unrealEl.textContent = formatSignedUSD(totalUnrealizedUsd);
+            unrealEl.className = `text-2xl font-bold tabular-nums ${normalizedUnreal >= 0 ? 'text-emerald-600' : 'text-rose-600'}`;
+            unrealBadge.textContent = formatPct(totalUnrealizedPct);
+            unrealBadge.className = `text-xs font-semibold px-2 py-0.5 rounded-full tabular-nums ${normalizedUnreal >= 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`;
+            document.getElementById('kpi-unrealized-pln').textContent = formatSignedPLN(totalUnrealizedUsd * usdPlnRate);
+            document.getElementById('kpi-cost-basis').textContent = formatUSD(totalCostBasis);
+
+            document.getElementById('kpi-profit-shares').textContent = `${formatQty(profitShares)} szt.`;
+            document.getElementById('kpi-profit-val').textContent = `(${formatUSD(profitVal)})`;
+            document.getElementById('kpi-loss-shares').textContent = `${formatQty(lossShares)} szt.`;
+            document.getElementById('kpi-loss-val').textContent = `(${formatUSD(lossVal)})`;
+
+            const profitRatio = totalSharesHeld > 0 ? (profitShares / totalSharesHeld) * 100 : 0;
+            const lossRatio = totalSharesHeld > 0 ? (lossShares / totalSharesHeld) * 100 : 0;
+            document.getElementById('kpi-split-profit-bar').style.width = `${profitRatio.toFixed(2)}%`;
+            document.getElementById('kpi-split-loss-bar').style.width = `${lossRatio.toFixed(2)}%`;
+
+            document.getElementById('kpi-sold-shares').textContent = `${formatQty(totalSoldShares)} szt.`;
+            document.getElementById('kpi-realized-proceeds').textContent = formatUSD(totalProceeds);
+            const relFmvEl = document.getElementById('kpi-realized-vs-fmv');
+            relFmvEl.textContent = formatSignedUSD(totalRealizedVsFmv);
+            relFmvEl.className = normalizeZero(totalRealizedVsFmv) >= 0 ? 'text-emerald-600' : 'text-rose-600';
+            document.getElementById('kpi-tax-usd').textContent = formatUSD(totalTaxUsd);
+            document.getElementById('kpi-tax-pln').textContent = formatPLN(totalTaxPln);
+
+            // 3. Tabela 1: Otwarte loty
+            const openLotsBody = document.getElementById('table-open-lots');
+            const openLotsFoot = document.getElementById('tfoot-open-lots');
+            if (enrichedOpenLots.length === 0) {
+                openLotsBody.innerHTML = `<tr><td colspan="9" class="px-5 py-8 text-center text-slate-400">Brak otwartych lotów. Dodaj vesting, aby zobaczyć analizę.</td></tr>`;
+                openLotsFoot.innerHTML = '';
+            } else {
+                openLotsBody.innerHTML = enrichedOpenLots.map(lot => `
+                    <tr class="hover:bg-slate-50/80 transition">
+                        <td class="px-5 py-3.5 font-medium text-slate-900 whitespace-nowrap tabular-nums">${lot.date}</td>
+                        <td class="px-5 py-3.5 text-slate-600">${escapeHtml(lot.desc)}</td>
+                        <td class="px-5 py-3.5 text-right text-slate-500 tabular-nums">${formatQty(lot.initialQty)}</td>
+                        <td class="px-5 py-3.5 text-right font-semibold text-slate-900 tabular-nums">${formatQty(lot.remainingQty)}</td>
+                        <td class="px-5 py-3.5 text-right text-slate-700 tabular-nums">${formatUSD(lot.fmv)}</td>
+                        <td class="px-5 py-3.5 text-right font-medium text-slate-900 tabular-nums">${formatUSD(lot.currentVal)}</td>
+                        <td class="px-5 py-3.5 text-right font-semibold tabular-nums ${lot.isProfit ? 'text-emerald-600' : 'text-rose-600'}">
+                            ${formatSignedUSD(lot.gainUsd)}
+                        </td>
+                        <td class="px-5 py-3.5 text-right font-medium tabular-nums ${lot.isProfit ? 'text-emerald-600' : 'text-rose-600'}">
+                            ${formatPct(lot.gainPct)}
+                        </td>
+                        <td class="px-5 py-3.5 text-center whitespace-nowrap">
+                            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${lot.isProfit ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'}">
+                                ${lot.isProfit ? 'Na plusie' : 'Na minusie'}
+                            </span>
+                        </td>
+                    </tr>
+                `).join('');
+
+                const weightedAvgFmv = totalSharesHeld > 0 ? totalCostBasis / totalSharesHeld : 0;
+                const totalGainPositive = normalizedUnreal >= 0;
+                openLotsFoot.innerHTML = `
+                    <tr>
+                        <td colspan="2" class="px-5 py-3 text-slate-700">Razem (${enrichedOpenLots.length} ${pluralizePL(enrichedOpenLots.length, 'lot', 'loty', 'lotów')})</td>
+                        <td class="px-5 py-3 text-right text-slate-500 tabular-nums">${formatQty(totalInitialOpenQty)}</td>
+                        <td class="px-5 py-3 text-right text-slate-900 tabular-nums">${formatQty(totalSharesHeld)}</td>
+                        <td class="px-5 py-3 text-right text-slate-600 tabular-nums" title="Średnia ważona cena FMV">śr. ${formatUSD(weightedAvgFmv)}</td>
+                        <td class="px-5 py-3 text-right text-slate-900 tabular-nums">${formatUSD(totalCurrentVal)}</td>
+                        <td class="px-5 py-3 text-right tabular-nums ${totalGainPositive ? 'text-emerald-600' : 'text-rose-600'}">${formatSignedUSD(totalUnrealizedUsd)}</td>
+                        <td class="px-5 py-3 text-right tabular-nums ${totalGainPositive ? 'text-emerald-600' : 'text-rose-600'}">${formatPct(totalUnrealizedPct)}</td>
+                        <td class="px-5 py-3"></td>
+                    </tr>
+                `;
+            }
+
+            // 4. Tabela 2: Historia sprzedaży
+            const salesBody = document.getElementById('table-sales-history');
+            const salesFoot = document.getElementById('tfoot-sales-history');
+            if (salesHistory.length === 0) {
+                salesBody.innerHTML = `<tr><td colspan="7" class="px-5 py-8 text-center text-slate-400">Brak zarejestrowanych sprzedaży.</td></tr>`;
+                salesFoot.innerHTML = '';
+            } else {
+                salesBody.innerHTML = salesHistory.map(s => {
+                    const lotsSummary = s.consumedLots.length > 0
+                        ? s.consumedLots.map(c => `${c.date} (${formatQty(c.qty)})`).join(', ')
+                        : 'brak dopasowanych lotów';
+                    const unmatchedBadge = s.unmatchedQty > 0
+                        ? `<span class="mt-1 inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-700 border border-amber-200">brak pokrycia: ${formatQty(s.unmatchedQty)} szt.</span>`
+                        : '';
+                    return `
+                        <tr class="hover:bg-slate-50/80 transition">
+                            <td class="px-5 py-3.5 font-medium text-slate-900 whitespace-nowrap tabular-nums">
+                                <div>${s.date}</div>
+                                ${unmatchedBadge}
+                            </td>
+                            <td class="px-5 py-3.5 text-right font-semibold text-slate-900 tabular-nums">${formatQty(s.qty)}</td>
+                            <td class="px-5 py-3.5 text-right text-slate-700 tabular-nums">${formatUSD(s.salePrice)}</td>
+                            <td class="px-5 py-3.5 text-right font-semibold text-slate-900 tabular-nums">${formatUSD(s.proceeds)}</td>
+                            <td class="px-5 py-3.5 text-right whitespace-nowrap tabular-nums">
+                                <span class="font-semibold text-slate-900">${formatUSD(s.taxUsd)}</span>
+                                <span class="text-xs text-slate-500 block">${formatPLN(s.taxPln)}</span>
+                            </td>
+                            <td class="px-5 py-3.5 text-right text-slate-600 tabular-nums">
+                                <div>${s.matchedQty > 0 ? formatUSD(s.avgFmv) : '—'}</div>
+                                <div class="text-[11px] text-slate-400">${escapeHtml(lotsSummary)}</div>
+                            </td>
+                            <td class="px-5 py-3.5 text-right font-semibold tabular-nums ${normalizeZero(s.gainVsFmv) >= 0 ? 'text-emerald-600' : 'text-rose-600'}">
+                                ${formatSignedUSD(s.gainVsFmv)}
+                            </td>
+                        </tr>
+                    `;
+                }).join('');
+
+                const avgSalePrice = totalSoldShares > 0 ? totalProceeds / totalSoldShares : 0;
+                const avgMatchedFmv = totalMatchedQty > 0 ? totalMatchedFmvCost / totalMatchedQty : 0;
+                const totalRealizedPositive = normalizeZero(totalRealizedVsFmv) >= 0;
+                salesFoot.innerHTML = `
+                    <tr>
+                        <td class="px-5 py-3 text-slate-700">Razem (${salesHistory.length})</td>
+                        <td class="px-5 py-3 text-right text-slate-900 tabular-nums">${formatQty(totalSoldShares)}</td>
+                        <td class="px-5 py-3 text-right text-slate-600 tabular-nums">śr. ${formatUSD(avgSalePrice)}</td>
+                        <td class="px-5 py-3 text-right text-slate-900 tabular-nums">${formatUSD(totalProceeds)}</td>
+                        <td class="px-5 py-3 text-right whitespace-nowrap tabular-nums">
+                            <span class="text-slate-900">${formatUSD(totalTaxUsd)}</span>
+                            <span class="text-xs font-medium text-slate-500 block">${formatPLN(totalTaxPln)}</span>
+                        </td>
+                        <td class="px-5 py-3 text-right text-slate-600 tabular-nums">${totalMatchedQty > 0 ? 'śr. ' + formatUSD(avgMatchedFmv) : '—'}</td>
+                        <td class="px-5 py-3 text-right tabular-nums ${totalRealizedPositive ? 'text-emerald-600' : 'text-rose-600'}">${formatSignedUSD(totalRealizedVsFmv)}</td>
+                    </tr>
+                `;
+            }
+
+            // 5. Tabela 3: Wszystkie transakcje
+            document.getElementById('total-tx-count').textContent =
+                `${sortedTransactions.length} ${pluralizePL(sortedTransactions.length, 'wpis', 'wpisy', 'wpisów')}`;
+            const allTxBody = document.getElementById('table-all-tx');
+            if (sortedTransactions.length === 0) {
+                allTxBody.innerHTML = `<tr><td colspan="7" class="px-5 py-8 text-center text-slate-400">Lista transakcji jest pusta.</td></tr>`;
+            } else {
+                allTxBody.innerHTML = sortedTransactions.map(tx => `
+                    <tr class="hover:bg-slate-50/80 transition">
+                        <td class="px-5 py-3 font-medium text-slate-900 whitespace-nowrap tabular-nums">${tx.date}</td>
+                        <td class="px-5 py-3">
+                            <span class="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold ${tx.type === 'VEST' ? 'bg-blue-50 text-blue-700' : 'bg-purple-50 text-purple-700'}">
+                                ${tx.type === 'VEST' ? 'Vesting' : 'Sprzedaż'}
+                            </span>
+                        </td>
+                        <td class="px-5 py-3 text-slate-600">${escapeHtml(tx.desc || '-')}</td>
+                        <td class="px-5 py-3 text-right font-medium text-slate-900 tabular-nums">${formatQty(tx.qty)}</td>
+                        <td class="px-5 py-3 text-right text-slate-700 tabular-nums">${formatUSD(tx.price)}</td>
+                        <td class="px-5 py-3 text-right font-medium text-slate-900 tabular-nums">${formatUSD(tx.qty * tx.price)}</td>
+                        <td class="px-5 py-3 text-center">
+                            <button type="button" data-delete-id="${escapeHtml(tx.id)}" class="text-xs font-medium text-rose-600 hover:text-rose-800 hover:underline">
+                                Usuń
+                            </button>
+                        </td>
+                    </tr>
+                `).join('');
+            }
+
+            // 6. Wykres Chart.js
+            renderChart(enrichedOpenLots, currentPrice);
+        }
+
+        function renderChart(openLots, currentPrice) {
+            const canvas = document.getElementById('lots-chart');
+            if (!canvas || typeof Chart === 'undefined') return;
+            const ctx = canvas.getContext('2d');
+            currentLotsForChart = openLots;
+
+            const labels = openLots.length ? openLots.map(l => `${l.date} (${formatQty(l.remainingQty)} szt.)`) : ['Brak danych'];
+            const data = openLots.length ? openLots.map(l => Number(l.gainUsd.toFixed(2))) : [0];
+            const bgColors = openLots.length
+                ? openLots.map(l => l.isProfit ? 'rgba(16, 185, 129, 0.85)' : 'rgba(244, 63, 94, 0.85)')
+                : ['rgba(203, 213, 225, 0.5)'];
+            const borderColors = openLots.length
+                ? openLots.map(l => l.isProfit ? 'rgb(5, 150, 105)' : 'rgb(225, 29, 72)')
+                : ['rgb(148, 163, 184)'];
+
+            if (chartInstance) {
+                chartInstance.data.labels = labels;
+                chartInstance.data.datasets[0].data = data;
+                chartInstance.data.datasets[0].backgroundColor = bgColors;
+                chartInstance.data.datasets[0].borderColor = borderColors;
+                chartInstance.update('none');
+                return;
+            }
+
+            chartInstance = new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels,
+                    datasets: [{
+                        label: 'Zysk / Strata (USD)',
+                        data,
+                        backgroundColor: bgColors,
+                        borderColor: borderColors,
+                        borderWidth: 1,
+                        borderRadius: 6,
+                        maxBarThickness: 48
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: {
+                            callbacks: {
+                                title: function(items) {
+                                    if (!items.length) return '';
+                                    const lot = currentLotsForChart[items[0].dataIndex];
+                                    if (!lot) return items[0].label;
+                                    return `${lot.date} • ${lot.desc}`;
+                                },
+                                label: function(context) {
+                                    const lot = currentLotsForChart[context.dataIndex];
+                                    if (!lot) return 'Brak otwartych lotów';
+                                    return [
+                                        `Ilość: ${formatQty(lot.remainingQty)} szt.`,
+                                        `FMV → Teraz: ${formatUSD(lot.fmv)} → ${formatUSD(state.currentPrice || 0)}`,
+                                        `Wynik: ${formatSignedUSD(lot.gainUsd)} (${formatPct(lot.gainPct)})`
+                                    ];
+                                }
+                            }
+                        }
+                    },
+                    scales: {
+                        y: {
+                            grid: {
+                                color: (context) => (context.tick && context.tick.value === 0 ? '#94a3b8' : '#f1f5f9'),
+                                lineWidth: (context) => (context.tick && context.tick.value === 0 ? 1.5 : 1)
+                            },
+                            ticks: {
+                                font: { family: 'Inter', size: 11 },
+                                callback: value => '$' + value
+                            }
+                        },
+                        x: {
+                            grid: { display: false },
+                            ticks: {
+                                font: { family: 'Inter', size: 11 }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        // ==========================================
+        // PARSERY (SHAREWORKS & CSV)
+        // ==========================================
+        const MONTHS_MAP = {
+            jan: '01', january: '01',
+            feb: '02', february: '02',
+            mar: '03', march: '03',
+            apr: '04', april: '04',
+            may: '05',
+            jun: '06', june: '06',
+            jul: '07', july: '07',
+            aug: '08', august: '08',
+            sep: '09', sept: '09', september: '09',
+            oct: '10', october: '10',
+            nov: '11', november: '11',
+            dec: '12', december: '12'
+        };
+
+        function isValidCalendarDate(year, month, day) {
+            if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+            const d = new Date(Date.UTC(year, month - 1, day));
+            return d.getUTCFullYear() === year && d.getUTCMonth() === month - 1 && d.getUTCDate() === day;
+        }
+
+        function formatIsoDate(year, month, day) {
+            if (!isValidCalendarDate(year, month, day)) return null;
+            return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        }
+
+        function parseDateFlexible(raw) {
+            if (!raw) return null;
+            const s = raw.trim();
+
+            // YYYY-MM-DD
+            const mIso = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+            if (mIso) {
+                return formatIsoDate(parseInt(mIso[1], 10), parseInt(mIso[2], 10), parseInt(mIso[3], 10));
+            }
+
+            // DD-MMM-YYYY / DD MMM YYYY / DD/MMM/YYYY
+            const mDmyText = s.match(/^(\d{1,2})[-/\s]+([A-Za-z]+)[-/\s]+(\d{4})$/);
+            if (mDmyText) {
+                const month = MONTHS_MAP[mDmyText[2].toLowerCase()];
+                if (month) {
+                    return formatIsoDate(parseInt(mDmyText[3], 10), parseInt(month, 10), parseInt(mDmyText[1], 10));
+                }
+            }
+
+            // MMM DD, YYYY / MMMM DD, YYYY
+            const mMdyText = s.match(/^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})$/);
+            if (mMdyText) {
+                const month = MONTHS_MAP[mMdyText[1].toLowerCase()];
+                if (month) {
+                    return formatIsoDate(parseInt(mMdyText[3], 10), parseInt(month, 10), parseInt(mMdyText[2], 10));
+                }
+            }
+
+            // DD.MM.YYYY
+            const mDot = s.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+            if (mDot) {
+                return formatIsoDate(parseInt(mDot[3], 10), parseInt(mDot[2], 10), parseInt(mDot[1], 10));
+            }
+
+            // MM/DD/YYYY
+            const mSlash = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+            if (mSlash) {
+                return formatIsoDate(parseInt(mSlash[3], 10), parseInt(mSlash[1], 10), parseInt(mSlash[2], 10));
+            }
+
+            return null;
+        }
+
+        function splitDelimitedLine(line) {
+            let tabCount = 0;
+            let semiCount = 0;
+            let commaCount = 0;
+            let inQuotes = false;
+
+            for (let i = 0; i < line.length; i++) {
+                const ch = line[i];
+                if (ch === '"') {
+                    if (inQuotes && line[i + 1] === '"') {
+                        i++;
+                    } else {
+                        inQuotes = !inQuotes;
+                    }
+                } else if (!inQuotes) {
+                    if (ch === '\t') tabCount++;
+                    else if (ch === ';') semiCount++;
+                    else if (ch === ',') commaCount++;
+                }
+            }
+
+            const delimiter = tabCount > 0 ? '\t' : (semiCount > 0 ? ';' : ',');
+            const fields = [];
+            let current = '';
+            inQuotes = false;
+
+            for (let i = 0; i < line.length; i++) {
+                const ch = line[i];
+                if (ch === '"') {
+                    if (inQuotes && line[i + 1] === '"') {
+                        current += '"';
+                        i++;
+                    } else {
+                        inQuotes = !inQuotes;
+                    }
+                } else if (ch === delimiter && !inQuotes) {
+                    fields.push(current.trim());
+                    current = '';
+                } else {
+                    current += ch;
+                }
+            }
+            fields.push(current.trim());
+            return { fields, delimiter };
+        }
+
+        function parseLocaleNumber(raw, delimiter = ',') {
+            if (raw === null || raw === undefined) return NaN;
+            let s = String(raw).replace(/[\$\s\u00A0]|USD|PLN/gi, '').trim();
+            if (!s) return NaN;
+
+            if (delimiter === ';' || delimiter === '\t') {
+                if (s.includes(',') && s.includes('.')) {
+                    if (s.lastIndexOf(',') > s.lastIndexOf('.')) {
+                        s = s.replace(/\./g, '').replace(',', '.');
+                    } else {
+                        s = s.replace(/,/g, '');
+                    }
+                } else if (s.includes(',')) {
+                    s = s.replace(',', '.');
+                }
+            } else {
+                if (s.includes(',') && s.includes('.')) {
+                    s = s.replace(/,/g, '');
+                } else if (s.includes(',')) {
+                    // W CSV z przecinkiem liczby w cudzysłowie typu "1,000" to tysiące, a "123,45" to ułamek
+                    if (/^\d{1,3}(,\d{3})+$/.test(s)) {
+                        s = s.replace(/,/g, '');
+                    } else {
+                        s = s.replace(',', '.');
+                    }
+                }
+            }
+
+            return parseFloat(s);
+        }
+
+        function extractDateCandidate(segment) {
+            const match = segment.match(/(\d{4}-\d{2}-\d{2}|[A-Za-z]+\s+\d{1,2},?\s+\d{4}|\d{1,2}[-/\s]+[A-Za-z]+[-/\s]+\d{4}|\d{1,2}\.\d{1,2}\.\d{4}|\d{1,2}\/\d{1,2}\/\d{4})/);
+            return match ? parseDateFlexible(match[1]) : null;
+        }
+
+        function parseShareworksBlocks(cleanText) {
+            const results = [];
+            const DATE_FIELD_SEP = '(?::|\\t|\\s{2,}|\\s)';
+            const FIELD_SEP = '(?::|\\t|\\s{2,})';
+
+            // 1a. Bloki RSU Release
+            const releaseAnchorRegex = new RegExp(`Release Date\\s*${DATE_FIELD_SEP}\\s*([^\\r\\n]+)`, 'gi');
+            const releaseAnchors = [...cleanText.matchAll(releaseAnchorRegex)];
+
+            if (releaseAnchors.length > 0) {
+                const grantBeforeFirst = /Grant Name\s*(?::|\t|\s{2,})/i.test(cleanText.slice(0, releaseAnchors[0].index));
+
+                for (let i = 0; i < releaseAnchors.length; i++) {
+                    const anchor = releaseAnchors[i];
+                    const nextStart = i + 1 < releaseAnchors.length ? releaseAnchors[i + 1].index : cleanText.length;
+                    const afterSlice = cleanText.slice(anchor.index, nextStart);
+                    const prevEnd = i > 0 ? releaseAnchors[i - 1].index : 0;
+                    const beforeSlice = cleanText.slice(prevEnd, anchor.index);
+
+                    const date = extractDateCandidate(anchor[1]);
+                    const priceMatch = afterSlice.match(new RegExp(`Release Price\\s*${FIELD_SEP}\\s*\\$?([0-9][0-9., ]*)`, 'i'));
+                    const qtyMatch = afterSlice.match(new RegExp(`Number of Restricted Awards Disbursed\\s*${FIELD_SEP}\\s*([0-9][0-9., ]*)`, 'i'))
+                        || afterSlice.match(new RegExp(`Quantity Released\\s*${FIELD_SEP}\\s*([0-9][0-9., ]*)`, 'i'))
+                        || afterSlice.match(new RegExp(`Number of Restricted Awards Released\\s*${FIELD_SEP}\\s*([0-9][0-9., ]*)`, 'i'));
+
+                    const grantRegex = /Grant Name\s*(?::|\t|\s{2,})\s*([^\t\r\n]+?)(?:\s+(?:Release Method|Release Date|Award Type|Plan Name)\s*:|\s{2,}|(?=\r|\n|$))/im;
+                    let grantMatch = null;
+                    if (grantBeforeFirst) {
+                        const allGrantsBefore = [...beforeSlice.matchAll(new RegExp(grantRegex.source, 'gim'))];
+                        grantMatch = allGrantsBefore.length ? allGrantsBefore[allGrantsBefore.length - 1] : null;
+                    }
+                    if (!grantMatch) {
+                        const candidateAfter = afterSlice.match(grantRegex);
+                        if (candidateAfter && (!grantBeforeFirst || i === releaseAnchors.length - 1)) {
+                            grantMatch = candidateAfter;
+                        }
+                    }
+
+                    if (date && priceMatch && qtyMatch) {
+                        const price = parseLocaleNumber(priceMatch[1], ',');
+                        const qty = parseLocaleNumber(qtyMatch[1], ',');
+                        const desc = grantMatch ? grantMatch[1].trim() : 'Shareworks RSU Release';
+
+                        if (!isNaN(price) && price >= 0 && !isNaN(qty) && qty > 0) {
+                            results.push({
+                                id: generateId(),
+                                date,
+                                type: 'VEST',
+                                qty,
+                                price,
+                                desc
+                            });
+                        }
+                    }
+                }
+            }
+
+            // 1b. Bloki sprzedaży Shareworks (Sale Date / Trade Date)
+            const saleAnchorRegex = new RegExp(`(?:Sale|Trade) Date\\s*${DATE_FIELD_SEP}\\s*([^\\r\\n]+)`, 'gi');
+            const saleAnchors = [...cleanText.matchAll(saleAnchorRegex)];
+
+            if (saleAnchors.length > 0) {
+                for (let i = 0; i < saleAnchors.length; i++) {
+                    const anchor = saleAnchors[i];
+                    const nextStart = i + 1 < saleAnchors.length ? saleAnchors[i + 1].index : cleanText.length;
+                    const afterSlice = cleanText.slice(anchor.index, nextStart);
+
+                    const date = extractDateCandidate(anchor[1]);
+                    const priceMatch = afterSlice.match(new RegExp(`(?:Sale|Execution) Price\\s*${FIELD_SEP}\\s*\\$?([0-9][0-9., ]*)`, 'i'));
+                    const qtyMatch = afterSlice.match(new RegExp(`(?:Quantity Sold|Shares Sold|Number of Shares Sold)\\s*${FIELD_SEP}\\s*([0-9][0-9., ]*)`, 'i'));
+
+                    if (date && priceMatch && qtyMatch) {
+                        const price = parseLocaleNumber(priceMatch[1], ',');
+                        const qty = parseLocaleNumber(qtyMatch[1], ',');
+
+                        if (!isNaN(price) && price >= 0 && !isNaN(qty) && qty > 0) {
+                            results.push({
+                                id: generateId(),
+                                date,
+                                type: 'SELL',
+                                qty,
+                                price,
+                                desc: 'Shareworks Sale'
+                            });
+                        }
+                    }
+                }
+            }
+
+            return results;
+        }
+
+        function parseShareworksText(text) {
+            if (!text) return [];
+            const cleanText = String(text).replace(/^\uFEFF/, '');
+
+            // 1. Próba parsowania bloków potwierdzeń Shareworks (pojedynczych lub wielokrotnych)
+            const shareworksEntries = parseShareworksBlocks(cleanText);
+            if (shareworksEntries.length > 0) {
+                return shareworksEntries;
+            }
+
+            // 2. Próba parsowania wierszy CSV / TSV / tabeli (Data, Typ, Ilosc, Cena, Opis)
+            const added = [];
+            const lines = cleanText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+            for (const line of lines) {
+                if (/^"?(data|date)"?[,;\t]/i.test(line)) continue;
+
+                const { fields: parts, delimiter } = splitDelimitedLine(line);
+                if (parts.length >= 4) {
+                    const date = parseDateFlexible(parts[0]);
+                    const rawType = parts[1].toUpperCase();
+                    const type = (rawType.includes('SELL') || rawType.includes('SALE') || rawType.includes('SPRZ')) ? 'SELL'
+                        : (rawType.includes('VEST') || rawType.includes('REL')) ? 'VEST' : null;
+                    const qty = parseLocaleNumber(parts[2], delimiter);
+                    const price = parseLocaleNumber(parts[3], delimiter);
+                    const desc = parts.slice(4).join(', ').trim() || (type === 'VEST' ? 'RSU Release' : 'Sprzedaż');
+
+                    if (date && type && !isNaN(qty) && qty > 0 && !isNaN(price) && price >= 0) {
+                        added.push({
+                            id: generateId(),
+                            date,
+                            type,
+                            qty,
+                            price,
+                            desc
+                        });
+                    }
+                }
+            }
+
+            return added;
+        }
+
+        function buildCsvExport(transactions) {
+            const header = 'Data,Typ,Ilosc,Cena,Opis\n';
+            const rows = transactions
+                .slice()
+                .sort((a, b) => a.date.localeCompare(b.date))
+                .map(t => `${t.date},${t.type},${t.qty},${t.price},"${(t.desc || '').replace(/"/g, '""')}"`)
+                .join('\n');
+            return '\uFEFF' + header + rows;
+        }
+
+        // ==========================================
+        // AKCJE UŻYTKOWNIKA I ZDARZENIA
+        // ==========================================
+        window.deleteTransaction = function(id) {
+            state.transactions = state.transactions.filter(t => t.id !== id);
+            saveState();
+            render();
+            showToast('Usunięto transakcję.');
+        };
+
+        function handleCsvFile(file) {
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+                const parsed = parseShareworksText(ev.target.result);
+                if (parsed.length === 0) {
+                    showToast('Nie znaleziono poprawnych wierszy w pliku CSV.', 'error');
+                } else {
+                    state.transactions.push(...parsed);
+                    saveState();
+                    render();
+                    showToast(`Zaimportowano ${parsed.length} ${pluralizePL(parsed.length, 'transakcję', 'transakcje', 'transakcji')} z pliku CSV.`);
+                }
+            };
+            reader.readAsText(file);
+        }
+
+        if (typeof document !== 'undefined') {
+            document.addEventListener('DOMContentLoaded', () => {
+                loadState();
+                render();
+
+                // Ustaw domyślną datę w formularzu na dzisiaj
+                document.getElementById('manual-date').value = new Date().toISOString().split('T')[0];
+
+                // Zmiana ceny akcji na żywo
+                document.getElementById('current-price').addEventListener('input', (e) => {
+                    const val = parseFloat(e.target.value);
+                    state.currentPrice = Number.isFinite(val) ? Math.max(0, val) : 0;
+                    saveState();
+                    render();
+                });
+
+                // Zmiana kursu USD/PLN na żywo
+                document.getElementById('usd-pln-rate').addEventListener('input', (e) => {
+                    const val = parseFloat(e.target.value);
+                    state.usdPlnRate = Number.isFinite(val) ? Math.max(0, val) : 0;
+                    saveState();
+                    render();
+                });
+
+                // Przełączanie zakładek
+                document.querySelectorAll('.tab-btn').forEach(btn => {
+                    btn.addEventListener('click', () => {
+                        document.querySelectorAll('.tab-btn').forEach(b => {
+                            b.classList.remove('active', 'border-slate-900', 'text-slate-900', 'bg-white', 'font-semibold');
+                            b.classList.add('border-transparent', 'text-slate-500', 'font-medium');
+                            b.setAttribute('aria-selected', 'false');
+                        });
+                        btn.classList.add('active', 'border-slate-900', 'text-slate-900', 'bg-white', 'font-semibold');
+                        btn.classList.remove('border-transparent', 'text-slate-500', 'font-medium');
+                        btn.setAttribute('aria-selected', 'true');
+
+                        const target = btn.dataset.tab;
+                        document.getElementById('form-manual').classList.toggle('hidden', target !== 'manual');
+                        document.getElementById('tab-paste').classList.toggle('hidden', target !== 'paste');
+                        document.getElementById('tab-csv').classList.toggle('hidden', target !== 'csv');
+                    });
+                });
+
+                // Dodawanie ręczne
+                document.getElementById('form-manual').addEventListener('submit', (e) => {
+                    e.preventDefault();
+                    const type = document.getElementById('manual-type').value;
+                    const date = document.getElementById('manual-date').value;
+                    const qty = parseFloat(document.getElementById('manual-qty').value);
+                    const price = parseFloat(document.getElementById('manual-price').value);
+                    const desc = document.getElementById('manual-desc').value.trim();
+
+                    if (!date || isNaN(qty) || qty <= 0 || isNaN(price) || price < 0) {
+                        showToast('Uzupełnij poprawnie wszystkie wymagane pola.', 'error');
+                        return;
+                    }
+
+                    state.transactions.push({
+                        id: generateId(),
+                        date,
+                        type,
+                        qty,
+                        price,
+                        desc: desc || (type === 'VEST' ? 'RSU Release' : 'Sprzedaż')
+                    });
+
+                    saveState();
+                    render();
+                    document.getElementById('manual-qty').value = '';
+                    document.getElementById('manual-price').value = '';
+                    document.getElementById('manual-desc').value = '';
+                    showToast('Dodano transakcję.');
+                });
+
+                // Wklejanie z Shareworks / CSV
+                document.getElementById('btn-parse-paste').addEventListener('click', () => {
+                    const input = document.getElementById('paste-input');
+                    const text = input.value.trim();
+                    if (!text) {
+                        showToast('Wklej najpierw tekst z Shareworks lub wiersze CSV.', 'warning');
+                        return;
+                    }
+
+                    const parsed = parseShareworksText(text);
+                    if (parsed.length === 0) {
+                        showToast('Nie udało się rozpoznać danych. Sprawdź format tekstu.', 'error');
+                        return;
+                    }
+
+                    state.transactions.push(...parsed);
+                    saveState();
+                    render();
+                    input.value = '';
+                    showToast(`Zaimportowano ${parsed.length} ${pluralizePL(parsed.length, 'transakcję', 'transakcje', 'transakcji')}.`);
+                });
+
+                // Import pliku CSV (kliknięcie + drag & drop)
+                const csvInput = document.getElementById('csv-file-input');
+                csvInput.addEventListener('change', (e) => {
+                    const file = e.target.files[0];
+                    if (file) handleCsvFile(file);
+                    e.target.value = '';
+                });
+
+                const dropzone = document.getElementById('csv-dropzone');
+                dropzone.addEventListener('dragover', (e) => {
+                    e.preventDefault();
+                    dropzone.classList.add('border-slate-900', 'bg-slate-100');
+                });
+                dropzone.addEventListener('dragleave', () => {
+                    dropzone.classList.remove('border-slate-900', 'bg-slate-100');
+                });
+                dropzone.addEventListener('drop', (e) => {
+                    e.preventDefault();
+                    dropzone.classList.remove('border-slate-900', 'bg-slate-100');
+                    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+                    if (file) handleCsvFile(file);
+                });
+
+                // Delegacja usuwania transakcji
+                document.getElementById('table-all-tx').addEventListener('click', (e) => {
+                    const btn = e.target.closest('button[data-delete-id]');
+                    if (btn) {
+                        window.deleteTransaction(btn.dataset.deleteId);
+                    }
+                });
+
+                // Załaduj dane przykładowe
+                document.getElementById('btn-load-sample').addEventListener('click', () => {
+                    state.transactions = JSON.parse(JSON.stringify(SAMPLE_TRANSACTIONS));
+                    state.currentPrice = 125.00;
+                    state.usdPlnRate = 4.00;
+                    document.getElementById('current-price').value = state.currentPrice;
+                    document.getElementById('usd-pln-rate').value = state.usdPlnRate;
+                    saveState();
+                    render();
+                    showToast('Załadowano dane przykładowe.');
+                });
+
+                // Eksport CSV
+                document.getElementById('btn-export-csv').addEventListener('click', () => {
+                    if (state.transactions.length === 0) {
+                        showToast('Brak danych do eksportu.', 'warning');
+                        return;
+                    }
+                    const csvContent = buildCsvExport(state.transactions);
+                    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `shareworks_rsu_${new Date().toISOString().split('T')[0]}.csv`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                    showToast('Wyeksportowano plik CSV.');
+                });
+
+                // Modal czyszczenia danych
+                const modal = document.getElementById('confirm-modal');
+                function closeModal() {
+                    modal.classList.add('hidden');
+                    modal.classList.remove('flex');
+                }
+                document.getElementById('btn-clear-data').addEventListener('click', () => {
+                    modal.classList.remove('hidden');
+                    modal.classList.add('flex');
+                });
+                document.getElementById('modal-cancel-btn').addEventListener('click', closeModal);
+                modal.addEventListener('click', (e) => {
+                    if (e.target === modal) closeModal();
+                });
+                document.addEventListener('keydown', (e) => {
+                    if (e.key === 'Escape' && !modal.classList.contains('hidden')) {
+                        closeModal();
+                    }
+                });
+                document.getElementById('modal-confirm-btn').addEventListener('click', () => {
+                    state.transactions = [];
+                    saveState();
+                    render();
+                    closeModal();
+                    showToast('Wyczyszczono wszystkie dane.');
+                });
+            });
+        }
+    </script>
+</body>
+</html>
