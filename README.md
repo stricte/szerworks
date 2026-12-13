@@ -1,8 +1,19 @@
 # Analizator RSU Shareworks (FIFO)
 
-Jednoplikowa aplikacja webowa do analizy portfela akcji **RSU** (np. z platformy Morgan Stanley Shareworks), rozliczania sprzedaży metodą **FIFO** oraz szacowania polskiego **podatku Belki (19%)**.
+Aplikacja webowa działająca w **100% lokalnie (offline-first)** do analizy portfela akcji **RSU** (np. z platformy Morgan Stanley Shareworks), rozliczania sprzedaży metodą **FIFO** oraz szacowania polskiego **podatku Belki (19%)**.
 
 - **Wersja na żywo (GitHub Pages)**: https://stricte.github.io/szerworks/
+
+## Zabezpieczenia i prywatność (tryb offline + CSP)
+
+- **Zero zewnętrznych połączeń i CDN-ów**: wszystkie biblioteki i style znajdują się lokalnie w repozytorium ([`styles.css`](styles.css), [`app.js`](app.js), [`vendor/chart.umd.min.js`](vendor/chart.umd.min.js), [`vendor/pdf.min.js`](vendor/pdf.min.js), [`vendor/pdf.worker.min.js`](vendor/pdf.worker.min.js)). Aplikacja nie ładuje żadnych skryptów, czcionek ani workerów z zewnętrznych serwerów.
+- **Ścisła polityka Content-Security-Policy (CSP)** w [`index.html`](index.html):
+  - `connect-src 'none'` — przeglądarka blokuje na poziomie silnika wszelkie próby wysyłania danych przez `fetch`, `XHR`, `WebSocket` czy `sendBeacon`.
+  - `form-action 'none'`, `object-src 'none'`, `base-uri 'none'`.
+  - `script-src 'self'` (brak inline `<script>`) oraz `worker-src 'self' blob:`.
+  - `meta name="referrer" content="no-referrer"`.
+- **Utwardzony odczyt PDF (`PDF.js 3.11.174`)**: parser działa lokalnie w przeglądarce z opcjami `isEvalSupported: false` i `disableFontFace: true`. Surowy plik PDF oraz dane osobowe nie są nigdzie zapisywane — w `localStorage` trafiają wyłącznie wyekstrahowane wpisy transakcji (`date`, `type`, `qty`, `price`, `desc`).
+- **Jak zweryfikować samodzielnie**: otwórz w przeglądarce **DevTools → Network** przed wgraniem pliku PDF — zobaczysz wyłącznie lokalne zasoby i zero żądań wychodzących na zewnątrz.
 
 ## Najważniejsze funkcje
 
@@ -20,25 +31,21 @@ Jednoplikowa aplikacja webowa do analizy portfela akcji **RSU** (np. z platformy
   3. **Wklej tekst** — parser tekstu skopiowanego z PDF/Shareworks (`Ctrl+A` → `Ctrl+C`, wiele bloków naraz) oraz prostych wierszy CSV/TSV.
   4. **CSV** — import pliku `.csv` (kliknięcie lub *drag & drop*, separatory `,`, `;`, `\t`).
 - **Silnik FIFO i ostrzeżenia spójności**: Chronologiczne parowanie sprzedaży z najstarszymi otwartymi partiami (w tym samym dniu `VEST` przed `SELL`) z powiadomieniem, jeśli sprzedaż przekracza dostępne akcje.
-- **Wykres Chart.js**: Wykres słupkowy zysku/straty (USD) dla każdego otwartego lotu (zielony = na plusie, czerwony = na minusie) z interaktywnymi tooltipami.
+- **Wykres Chart.js (`4.4.8`)**: Wykres słupkowy zysku/straty (USD) dla każdego otwartego lotu (zielony = na plusie, czerwony = na minusie) z interaktywnymi tooltipami.
 - **3 tabele analityczne z podsumowaniami**: Otwarte loty (po FIFO), Historia sprzedaży (z rozpiską zdjętych lotów i podatkiem 19%) oraz Wszystkie wprowadzone transakcje (z opcją usunięcia).
 - **Trwałość danych i eksport**: Automatyczny zapis w `localStorage` przeglądarki, przywracanie danych przykładowych, eksport do pliku `.csv` (UTF-8 z BOM dla Excela) oraz czyszczenie danych z oknem potwierdzenia.
 
 ## Jak uruchomić
 
-Aplikacja nie wymaga instalacji zależności ani procesu budowania — całość znajduje się w jednym pliku [`index.html`](index.html) (korzystającym z Tailwind CSS, Chart.js oraz PDF.js przez CDN).
-
 ### 1. Online (GitHub Pages)
-Otwórz aplikację bezpośrednio pod adresem: **https://stricte.github.io/szerworks/**
+Otwórz aplikację bezpośrednio pod adresem: **https://stricte.github.io/szerworks/** (najlepiej w oknie prywatnym/Incognito, które dodatkowo izoluje pamięć `localStorage` i wyłącza rozszerzenia).
 
-### 2. Bezpośrednio z dysku w przeglądarce
-Otwórz plik `index.html` dwuklikiem w dowolnej nowoczesnej przeglądarce (Chrome, Firefox, Safari, Edge).
-
-### 3. Przez lokalny serwer HTTP
+### 2. Lokalnie z własnego komputera (zalecane dla 100% trybu offline)
+Sklonuj lub pobierz repozytorium i uruchom prosty lokalny serwer HTTP w katalogu projektu:
 ```bash
-python3 -m http.server 8000
+python3 -m http.server 8000 --bind 127.0.0.1
 ```
-Następnie otwórz w przeglądarce adres `http://localhost:8000`.
+Następnie otwórz w przeglądarce adres `http://127.0.0.1:8000` (działa nawet przy całkowicie wyłączonym internecie).
 
 ## Obsługiwane formaty danych
 
@@ -61,6 +68,6 @@ Release Price: $100.00 USD
 Number of Restricted Awards Disbursed: 25
 ```
 
-## Prywatność i zastrzeżenie
+## Zastrzeżenie
 
-Wszystkie dane i pliki PDF są przetwarzane oraz zapisywane wyłącznie lokalnie w Twojej przeglądarce (`localStorage` + `PDF.js`) — nic nie jest wysyłane na zewnętrzne serwery. Narzędzie ma charakter wyłącznie pomocniczy/informacyjny i nie stanowi porady podatkowej ani finansowej.
+Narzędzie ma charakter wyłącznie pomocniczy/informacyjny i nie stanowi porady podatkowej ani finansowej.
